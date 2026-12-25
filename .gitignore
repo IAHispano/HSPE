@@ -1,0 +1,31 @@
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local datasets and training outputs
+dataset/
+runs/
+
+# Large model weights & audio artifacts
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.flac
+*.wav
+*.mp3
+*.npz
+*.tar
+*.tar.gz
+*.zip
+
+# Editor & OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

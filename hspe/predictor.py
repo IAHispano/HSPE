@@ -1,0 +1,286 @@
+"""Standalone ONNX pitch predictor and low-latency streaming interface for HSPE.
+
+Native 100 Hz (hop=160 @ 16 kHz = 10 ms) fundamental frequency (F0) and calibrated
+voicing-confidence estimation across 6 full octaves (32.7 Hz - 2134 Hz).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+import numpy as np
+import onnxruntime as ort
+
+SAMPLE_RATE = 16000
+HOP = 160
+FRAME_PERIOD = HOP / SAMPLE_RATE  # 0.010 s = 100 Hz
+FMIN = 32.70319566257483
+FMAX = 2134.0
+SILENCE_PEAK = 1e-3
+
+# Offline symmetric context margins for exact chunked / streaming parity
+# (blocks ±36 + conf_head ±10 + 1920-STFT ±6 = ±52 frames -> use 56)
+OFFLINE_LEFT_FRAMES = 56    # 560 ms
+OFFLINE_RIGHT_FRAMES = 56   # 560 ms
+OFFLINE_WINDOW_FRAMES = 3000  # 30 s
+
+# Realtime causal context margins (matches tcn_realtime: 960-win half = 30 ms right lookahead,
+# causal blocks -72 + conf_head -20 + 960-STFT -3 = -95 frames left history -> use 96)
+REALTIME_LEFT_FRAMES = 96   # 960 ms history
+REALTIME_RIGHT_FRAMES = 4   # 40 ms lookahead (covers 30 ms half-window of 960 STFT)
+
+
+@dataclass
+class PitchResult:
+    """Native 100 Hz pitch estimation output."""
+
+    timestamps: np.ndarray   # [T] seconds (10 ms native step)
+    pitch_hz: np.ndarray     # [T] Hz (continuous F0 estimate)
+    confidence: np.ndarray   # [T] calibrated correctness/voicing confidence in [0, 1]
+
+    def voiced_pitch(self, threshold: float = 0.5) -> np.ndarray:
+        """Return F0 in Hz where confidence >= threshold and 0.0 elsewhere."""
+        return np.where(self.confidence >= threshold, self.pitch_hz, 0.0)
+
+
+def _to_mono_float32(audio) -> np.ndarray:
+    arr = np.asarray(audio)
+    dtype = arr.dtype
+    if arr.ndim == 2:
+        arr = arr[:, 0] if arr.shape[1] == 1 else arr.mean(axis=1)
+    elif arr.ndim > 2:
+        arr = arr.reshape(-1)
+    if np.issubdtype(dtype, np.integer):
+        full_scale = float(2 ** (np.iinfo(dtype).bits - 1))
+        offset = 0.0 if np.issubdtype(dtype, np.signedinteger) else full_scale
+        arr = (arr.astype(np.float32) - offset) / full_scale
+    return np.ascontiguousarray(arr, dtype=np.float32)
+
+
+class HSPEPredictor:
+    """Self-contained ONNX pitch estimator returning native 100 Hz F0 and confidence.
+
+    Supports both offline zero-lag models (`tcn_offline`, `tcn_b48`, `tcn_wide`, `tcn_bigru`)
+    and causal low-latency streaming models (`tcn_realtime`, 30-40 ms lookahead).
+    """
+
+    def __init__(
+        self,
+        model_path: str,
+        device: str = "cpu",
+        threads: Optional[int] = None,
+        spin: bool = False,
+    ):
+        if not os.path.isfile(model_path):
+            raise FileNotFoundError(f"HSPE ONNX model not found: {model_path!r}")
+        self.model_path = model_path
+        self.device = str(device).lower()
+
+        opts = ort.SessionOptions()
+        if threads is not None and threads > 0:
+            opts.intra_op_num_threads = int(threads)
+        if not spin:
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+        providers = ["CPUExecutionProvider"]
+        if "cuda" in self.device and "CUDAExecutionProvider" in ort.get_available_providers():
+            providers.insert(0, "CUDAExecutionProvider")
+
+        self.session = ort.InferenceSession(model_path, opts, providers=providers)
+        meta = self.session.get_modelmeta().custom_metadata_map or {}
+        self.hop = int(meta.get("hop_size", HOP))
+        self.sample_rate = int(meta.get("sample_rate", SAMPLE_RATE))
+        self.model_fmin = float(meta.get("fmin", FMIN))
+        self.model_fmax = float(meta.get("fmax", FMAX))
+        self.causal = meta.get("causal", "False").lower() == "true"
+
+    def _run_chunk(self, audio: np.ndarray, fmin: float, fmax: float) -> Tuple[np.ndarray, np.ndarray]:
+        pitch, conf = self.session.run(
+            ["pitch", "confidence"],
+            {
+                "audio": audio[None, :],
+                "fmin": np.asarray(fmin, dtype=np.float32),
+                "fmax": np.asarray(fmax, dtype=np.float32),
+            },
+        )
+        pitch = np.asarray(pitch[0], dtype=np.float64)
+        conf = np.asarray(conf[0], dtype=np.float64)
+        n = len(conf)
+        if n > 0 and len(audio) >= n * self.hop:
+            hops = audio[: n * self.hop].reshape(n, self.hop)
+            conf[np.abs(hops).max(axis=1) < SILENCE_PEAK] = 0.0
+        return pitch, conf
+
+    def detect(
+        self,
+        audio,
+        sample_rate: int = SAMPLE_RATE,
+        fmin: Optional[float] = None,
+        fmax: Optional[float] = None,
+    ) -> PitchResult:
+        """Estimate continuous F0 (Hz) and calibrated confidence on the native 10 ms grid."""
+        sig = _to_mono_float32(audio)
+        if sig.size == 0:
+            z = np.zeros(0, dtype=np.float64)
+            return PitchResult(z, z, z)
+
+        if sample_rate != self.sample_rate:
+            try:
+                import soxr
+
+                sig = soxr.resample(sig, sample_rate, self.sample_rate).astype(np.float32)
+            except ImportError:
+                import librosa
+
+                sig = librosa.resample(sig, orig_sr=sample_rate, target_sr=self.sample_rate).astype(np.float32)
+
+        lo = max(self.model_fmin, float(fmin)) if fmin is not None else self.model_fmin
+        hi = min(self.model_fmax, float(fmax)) if fmax is not None else self.model_fmax
+        if hi <= lo:
+            lo, hi = self.model_fmin, self.model_fmax
+
+        n = max(1, len(sig) // self.hop)
+        if n <= OFFLINE_WINDOW_FRAMES:
+            pitch, conf = self._run_chunk(sig, lo, hi)
+        else:
+            left_pad = REALTIME_LEFT_FRAMES if self.causal else OFFLINE_LEFT_FRAMES
+            right_pad = REALTIME_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
+            p_parts, c_parts = [], []
+            for start in range(0, n, OFFLINE_WINDOW_FRAMES):
+                end = min(start + OFFLINE_WINDOW_FRAMES, n)
+                l = max(0, start - left_pad)
+                r = min(len(sig), (end + right_pad) * self.hop) if end < n else len(sig)
+                pw, cw = self._run_chunk(sig[l * self.hop : r], lo, hi)
+                p_parts.append(pw[start - l : end - l])
+                c_parts.append(cw[start - l : end - l])
+            pitch = np.concatenate(p_parts)
+            conf = np.concatenate(c_parts)
+
+        timestamps = np.arange(len(pitch), dtype=np.float64) * (self.hop / float(self.sample_rate))
+        return PitchResult(timestamps=timestamps, pitch_hz=pitch, confidence=conf)
+
+    def predict(
+        self,
+        audio: np.ndarray,
+        sample_rate: int = SAMPLE_RATE,
+        fmin: float = 50.0,
+        fmax: float = 2000.0,
+        threshold: float = 0.5,
+        hop_size: int = HOP,
+        n_frames: Optional[int] = None,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Return voicing-masked (f0_hz, confidence) as float32 at 100 Hz or a custom hop_size."""
+        res = self.detect(audio, sample_rate=sample_rate, fmin=fmin, fmax=fmax)
+        if hop_size == self.hop and sample_rate == self.sample_rate:
+            f0 = np.where(res.confidence >= threshold, res.pitch_hz, 0.0).astype(np.float32)
+            conf = res.confidence.astype(np.float32)
+            if n_frames is not None:
+                if len(f0) < n_frames:
+                    f0 = np.pad(f0, (0, n_frames - len(f0)))
+                    conf = np.pad(conf, (0, n_frames - len(conf)))
+                else:
+                    f0 = f0[:n_frames]
+                    conf = conf[:n_frames]
+            return f0, conf
+
+        if n_frames is None:
+            n_frames = max(
+                1,
+                int(round(len(res.timestamps) * (self.hop / self.sample_rate) / (hop_size / float(sample_rate)))),
+            )
+        target_t = np.arange(n_frames, dtype=np.float64) * (hop_size / float(sample_rate))
+        conf_i = np.interp(target_t, res.timestamps, res.confidence, left=0.0, right=0.0).astype(np.float32)
+        voiced = (res.confidence >= threshold) & (res.pitch_hz > 0)
+        if np.any(voiced):
+            f0_i = np.exp2(np.interp(target_t, res.timestamps[voiced], np.log2(res.pitch_hz[voiced]))).astype(
+                np.float32
+            )
+            f0_i[conf_i < threshold] = 0.0
+            return f0_i, conf_i
+        return np.zeros(n_frames, dtype=np.float32), conf_i
+
+    def stream(self, fmin: Optional[float] = None, fmax: Optional[float] = None) -> "HSPEStream":
+        """Create a stateful streaming pitch tracker (40 ms bounded lookahead in causal mode)."""
+        return HSPEStream(self, fmin=fmin, fmax=fmax)
+
+
+class HSPEStream:
+    """Stateful chunked streaming pitch tracker with exact bounded lookahead.
+
+    In causal mode (`tcn_realtime`): lookahead = 40 ms (4 frames @ 10 ms).
+    In offline mode (`tcn_offline`): lookahead = 560 ms (56 frames @ 10 ms).
+    """
+
+    def __init__(
+        self,
+        predictor: HSPEPredictor,
+        fmin: Optional[float] = None,
+        fmax: Optional[float] = None,
+    ):
+        self.predictor = predictor
+        self.fmin = max(predictor.model_fmin, float(fmin)) if fmin is not None else predictor.model_fmin
+        self.fmax = min(predictor.model_fmax, float(fmax)) if fmax is not None else predictor.model_fmax
+        self.hop = predictor.hop
+        self.sr = predictor.sample_rate
+        self.left_frames = REALTIME_LEFT_FRAMES if predictor.causal else OFFLINE_LEFT_FRAMES
+        self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else OFFLINE_RIGHT_FRAMES
+
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._buf_start_frame = 0
+        self._emitted_frames = 0
+
+    def push(self, chunk: np.ndarray, sample_rate: int = SAMPLE_RATE) -> PitchResult:
+        sig = _to_mono_float32(chunk)
+        if sample_rate != self.sr:
+            import soxr
+
+            sig = soxr.resample(sig, sample_rate, self.sr).astype(np.float32)
+        if sig.size == 0:
+            z = np.zeros(0, dtype=np.float64)
+            return PitchResult(z, z, z)
+
+        self._buf = np.concatenate([self._buf, sig])
+        total_avail = self._buf_start_frame + len(self._buf) // self.hop
+        final_end = total_avail - self.lookahead_frames
+        if final_end <= self._emitted_frames:
+            z = np.zeros(0, dtype=np.float64)
+            return PitchResult(z, z, z)
+
+        pitch, conf = self.predictor._run_chunk(self._buf, self.fmin, self.fmax)
+        rel_start = self._emitted_frames - self._buf_start_frame
+        rel_end = final_end - self._buf_start_frame
+        p_out = pitch[rel_start:rel_end]
+        c_out = conf[rel_start:rel_end]
+        t_out = np.arange(self._emitted_frames, final_end, dtype=np.float64) * (self.hop / float(self.sr))
+        self._emitted_frames = final_end
+
+        # Trim history beyond left_frames
+        keep_from_frame = max(self._buf_start_frame, self._emitted_frames - self.left_frames)
+        drop_frames = keep_from_frame - self._buf_start_frame
+        if drop_frames > 0:
+            self._buf = self._buf[drop_frames * self.hop :]
+            self._buf_start_frame = keep_from_frame
+
+        return PitchResult(timestamps=t_out, pitch_hz=p_out, confidence=c_out)
+
+    def flush(self) -> PitchResult:
+        total_avail = self._buf_start_frame + len(self._buf) // self.hop
+        if total_avail <= self._emitted_frames:
+            z = np.zeros(0, dtype=np.float64)
+            return PitchResult(z, z, z)
+        pitch, conf = self.predictor._run_chunk(self._buf, self.fmin, self.fmax)
+        rel_start = self._emitted_frames - self._buf_start_frame
+        p_out = pitch[rel_start:]
+        c_out = conf[rel_start:]
+        t_out = np.arange(self._emitted_frames, self._emitted_frames + len(p_out), dtype=np.float64) * (
+            self.hop / float(self.sr)
+        )
+        self._emitted_frames += len(p_out)
+        self._buf = np.zeros(0, dtype=np.float32)
+        return PitchResult(timestamps=t_out, pitch_hz=p_out, confidence=c_out)
+
+
+# Primary standalone alias
+HSPE = HSPEPredictor

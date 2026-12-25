@@ -1,0 +1,38 @@
+[project]
+name = "hspe"
+version = "0.1.0"
+description = "HSPE (Harmonic-Spectral Pitch Estimation): fast, high-precision 100 Hz neural fundamental frequency (F0) and voicing-confidence estimator."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0,<2.4",
+    "scipy>=1.14",
+    "soundfile>=0.12",
+    "soxr>=0.5",
+    "librosa>=0.10",
+    "tqdm>=4.66",
+    "matplotlib>=3.9",
+    "onnx>=1.17",
+    "onnxruntime>=1.20",
+    "onnxscript>=0.2",
+    "torch>=2.6",
+    "torchaudio>=2.6",
+]
+
+[project.optional-dependencies]
+curation = [
+    "huggingface-hub>=0.28",
+    "praat-parselmouth>=0.4.5",
+    "pyworld>=0.3.4",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+torchaudio = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
