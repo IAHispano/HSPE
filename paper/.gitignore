@@ -1,0 +1,11 @@
+*
+!/.gitignore
+!/manuscript/
+/manuscript/*
+!/manuscript/hspe_paper.tex
+!/manuscript/references.bib
+!/manuscript/hspe_paper.pdf
+!/manuscript/figures/
+/manuscript/figures/*
+!/manuscript/figures/fig_hspe_architecture.pdf
+!/manuscript/figures/fig_pareto_and_robustness.pdf

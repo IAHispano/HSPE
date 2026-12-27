@@ -1,14 +1,4 @@
-"""Zero-training verification & profiling suite for HSPE (Harmonic-Spectral Pitch Estimation).
-
-Verifies BEFORE launching any training run:
-  1. Exact numerical equivalence between PyTorch and fused ONNX export for every preset.
-  2. Exact 1-core CPU ONNX speed (x RT, pinned to 1 CPU core)
-     AND GPU throughput.
-  3. Exact streaming vs. batch equivalence for HSPEStream (causal & offline).
-  4. Exact zero-lag time-reversal symmetry of offline TimeSym + symmetric phase front-end.
-  5. 2-step GPU AMP BF16 forward/backward smoke test (VRAM usage & estimated epoch time).
-  6. Zero-leakage audit & complete dataset statistics across all train & eval corpora.
-"""
+"""Profile ONNX exports, check feature reversal and streaming parity, and audit corpus names."""
 
 from __future__ import annotations
 
@@ -31,7 +21,7 @@ from hspe.export_onnx import export_model_to_onnx
 from hspe.model import HSPENet
 from hspe.train import make_preset_config
 
-PRESETS = ["tcn_offline", "tcn_no_phase", "tcn_b48", "tcn_bigru", "tcn_wide", "tcn_realtime"]
+PRESETS = ["tcn_offline", "tcn_no_phase", "tcn_b48", "tcn_bigru", "tcn_bigru_sym", "tcn_wide", "tcn_realtime"]
 
 
 def make_test_signal(seconds: float = 10.0, sr: int = 16000) -> np.ndarray:
@@ -65,20 +55,14 @@ def benchmark_onnx_1core(onnx_path: Path, seconds: float = 10.0) -> float:
 
 
 def check_time_symmetry(model: HSPENet) -> float:
-    """Verify offline model is strictly time-reversal symmetric (implies 0.00 ms phase lag)."""
+    """Reverse features directly to exclude waveform frame and padding effects."""
     model.eval()
-    n_c = 199 * 160 + 1
-    t = np.arange(n_c, dtype=np.float32) / 16000.0
-    freq = 150.0 + 250.0 * t
-    sig = np.sin(2 * np.pi * np.cumsum(freq) / 16000.0).astype(np.float32)
-    xf = torch.from_numpy(sig)[None]
-    xr = xf.flip(-1)
     with torch.inference_mode():
-        zf, cf, _ = model(xf)
-        zr, cr, _ = model(xr)
-    # Interior [50..149] is strictly outside the 36-frame receptive-field edge
-    diff_z = float((zf[0, 50:150] - zr[0, 50:150].flip(0)).abs().max())
-    return diff_z
+        audio = torch.from_numpy(make_test_signal(2.0))[None]
+        features, cues = model.frontend(audio)
+        z, c, v = model.forward_features(features, cues)
+        zr, cr, vr = model.forward_features(features.flip(-1), cues.flip(-1))
+        return max(float((a - b.flip(1)).abs().max()) for a, b in ((z, zr), (c, cr), (v, vr)))
 
 
 def check_streaming_equivalence(onnx_path: Path, causal: bool) -> float:
@@ -103,8 +87,9 @@ def check_streaming_equivalence(onnx_path: Path, causal: bool) -> float:
     sp = np.concatenate(parts_p)
     sc = np.concatenate(parts_c)
     assert len(sp) == len(batch.pitch_hz), f"Stream len {len(sp)} != batch {len(batch.pitch_hz)}"
-    # Check interior frames after warmup
-    err_c = float(np.max(np.abs(sc[45:-5] - batch.confidence[45:-5])))
+    np.testing.assert_allclose(sp, batch.pitch_hz, atol=1e-3, rtol=1e-5)
+    np.testing.assert_allclose(sc, batch.confidence, atol=1e-5, rtol=1e-5)
+    err_c = float(np.max(np.abs(sc - batch.confidence)))
     return err_c
 
 
@@ -119,7 +104,7 @@ def main():
             model = HSPENet(cfg).eval()
             n_params = sum(p.numel() for p in model.parameters())
             rf_l, rf_r = model.receptive_field_frames()
-            sym_err = check_time_symmetry(model) if (not cfg.causal and not cfg.use_bigru) else float("nan")
+            sym_err = check_time_symmetry(model) if (not cfg.causal and (not cfg.use_bigru or cfg.symmetric_bigru)) else float("nan")
 
             onnx_path = Path(td) / f"{name}.onnx"
             rep = export_model_to_onnx(model, onnx_path, verify=True)

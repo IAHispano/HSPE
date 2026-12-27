@@ -17,6 +17,8 @@ Key features:
 from __future__ import annotations
 
 import bisect
+import copy
+import hashlib
 import math
 import random
 from pathlib import Path
@@ -187,6 +189,40 @@ class AudioDataset:
         if audio.ndim > 1:
             audio = audio[:, 0]
         return audio
+
+
+def split_corpora(corpora, seed: int):
+    """Reserve independent calibration and validation clips, grouping identical PCM."""
+    train, calibration, validation = [], [], []
+    seen = set()
+    for ds, weight in corpora:
+        groups = {}
+        for index in ds.indices:
+            path = ds.dir / "audio" / f"{index:07d}.flac"
+            with path.open("rb") as fh:
+                # The mandatory first FLAC block is STREAMINFO. Its final 16 bytes
+                # identify decoded samples independent of compression and metadata.
+                header = fh.read(42)
+                key = header[26:42]
+                if header[:4] != b"fLaC" or len(key) != 16 or not any(key):
+                    audio, _ = sf.read(path, dtype="int32")
+                    key = hashlib.sha256(audio.tobytes()).digest()
+            groups.setdefault(key, []).append(index)
+        if seen.intersection(groups):
+            raise ValueError(f"{ds.name}: repeated audio across corpora")
+        seen.update(groups)
+        keys = sorted(groups)
+        random.Random(f"{seed}/{ds.name}").shuffle(keys)
+        n = min(120, max(8, round(len(keys) * 0.02)), len(keys) // 3)
+        if n == 0:
+            raise ValueError(f"{ds.name}: need at least three distinct clips")
+        for output, subset in ((calibration, keys[:n]), (validation, keys[n:2*n]),
+                               (train, keys[2*n:])):
+            part = copy.copy(ds)
+            # Keep one representative per recording so duplicates cannot overweight it.
+            part.indices = sorted(groups[key][0] for key in subset)
+            output.append((part, weight))
+    return train, calibration, validation
 
 
 def any_voiced(voiced: np.ndarray) -> bool:
@@ -365,7 +401,12 @@ class CorpusMixSampler(torch.utils.data.Sampler):
         self.epoch = 0
         total = int(epoch_samples) if epoch_samples is not None else acc
         s = float(sum(weights))
-        self.quota = [round(w / s * total) for w in weights]
+        # Largest remainder keeps the number of optimizer steps identical across mixes.
+        exact = [w / s * total for w in weights]
+        self.quota = [math.floor(q) for q in exact]
+        order = sorted(range(len(exact)), key=lambda i: self.quota[i] - exact[i])
+        for i in order[:total - sum(self.quota)]:
+            self.quota[i] += 1
 
     def set_epoch(self, epoch: int):
         self.epoch = int(epoch)

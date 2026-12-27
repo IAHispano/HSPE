@@ -29,13 +29,16 @@ from .model import (
     TimeSymConv2d,
     decode_pitch_hz,
     expand_time_symmetry,
+    recurrent_context,
 )
 
 # 2-stage Cooley-Tukey factorizations N = R * C
 CT_SPLITS = {
     256: (16, 16),
+    320: (20, 16),
     480: (24, 20),
     512: (32, 16),
+    640: (32, 20),
     960: (32, 30),
     1024: (32, 32),
     1920: (48, 40),
@@ -218,6 +221,7 @@ class ExportBiGRU(nn.Module):
         super().__init__()
         self.down = nn.Sequential(fuse_conv_bn_eval(_plain_conv(src.down[0]), src.down[1]), nn.ReLU())
         self.gru = copy.deepcopy(src.gru).eval()
+        self.symmetric = src.symmetric
         self.proj = copy.deepcopy(src.proj).eval()
         self.bn = copy.deepcopy(src.bn).eval()
         self.channels = src.channels
@@ -227,7 +231,7 @@ class ExportBiGRU(nn.Module):
         B, C, F_len, T = x.shape
         d = self.down(x)
         seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
-        out, _ = self.gru(seq)
+        out = recurrent_context(self.gru, seq, self.symmetric)
         out = self.proj(out).reshape(B, T, self.channels, self.pooled_f).permute(0, 2, 3, 1)
         up = F.interpolate(out, size=(F_len, T), mode="bilinear", align_corners=False)
         return F.relu(x + self.bn(up))
@@ -433,6 +437,104 @@ class ExportHSPEONNX(nn.Module):
         return pitch_hz, conf
 
 
+def _eval_onnx_const(graph: onnx.GraphProto, target_name: str, init_names: set[str], by_out: dict) -> np.ndarray | None:
+    if not target_name:
+        return None
+    if target_name in init_names:
+        for t in graph.initializer:
+            if t.name == target_name:
+                return onnx.numpy_helper.to_array(t)
+    needed: list[onnx.NodeProto] = []
+    visited: set[str] = set()
+
+    def dfs(name: str) -> bool:
+        if not name or name in visited or name in init_names:
+            return True
+        node = by_out.get(name)
+        if node is None:
+            return False
+        visited.add(name)
+        for inp in node.input:
+            if not dfs(inp):
+                return False
+        needed.append(node)
+        return True
+
+    if not dfs(target_name):
+        return None
+    sub_inits = [t for t in graph.initializer if any(t.name in n.input for n in needed)]
+    for dtype in (onnx.TensorProto.INT64, onnx.TensorProto.FLOAT):
+        out_vi = onnx.helper.make_tensor_value_info(target_name, dtype, None)
+        sub_g = onnx.helper.make_graph(needed, "const_eval", [], [out_vi], initializer=sub_inits)
+        sub_m = onnx.helper.make_model(sub_g, opset_imports=[onnx.helper.make_opsetid("", 18)])
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 1
+        try:
+            sess = ort.InferenceSession(sub_m.SerializeToString(), so, providers=["CPUExecutionProvider"])
+            return np.asarray(sess.run(None, {})[0])
+        except Exception:
+            continue
+    return None
+
+
+def fuse_causal_pads_into_convs(model: onnx.ModelProto) -> int:
+    """Fold constant zero causal Pad nodes directly into ONNX Conv.pads for full NCHWc fusion."""
+    g = model.graph
+    init_names = {t.name for t in g.initializer}
+    by_out = {o: n for n in g.node for o in n.output}
+    consumers: dict[str, list[onnx.NodeProto]] = {}
+    for n in g.node:
+        for inp in n.input:
+            consumers.setdefault(inp, []).append(n)
+    fused = 0
+    to_remove: list[onnx.NodeProto] = []
+    for n in list(g.node):
+        if n.op_type != "Pad":
+            continue
+        mode = "constant"
+        for a in n.attribute:
+            if a.name == "mode":
+                mode = a.s.decode() if isinstance(a.s, bytes) else str(a.s)
+        if mode != "constant":
+            continue
+        outs = consumers.get(n.output[0], [])
+        if len(outs) != 1 or outs[0].op_type != "Conv":
+            continue
+        pads = _eval_onnx_const(g, n.input[1], init_names, by_out) if len(n.input) > 1 else None
+        if pads is None:
+            continue
+        if len(n.input) > 2 and n.input[2]:
+            cval = _eval_onnx_const(g, n.input[2], init_names, by_out)
+            if cval is None or float(np.max(np.abs(cval))) != 0.0:
+                continue
+        pads = pads.ravel()
+        rank = len(pads) // 2
+        if rank not in (3, 4):
+            continue
+        if any(int(pads[i]) != 0 for i in (0, 1, rank, rank + 1)):
+            continue
+        sp = rank - 2
+        sp_beg = [int(pads[2 + i]) for i in range(sp)]
+        sp_end = [int(pads[rank + 2 + i]) for i in range(sp)]
+        conv = outs[0]
+        found = False
+        for a in conv.attribute:
+            if a.name == "pads":
+                old = list(a.ints)
+                a.ints[:] = [old[i] + sp_beg[i] for i in range(sp)] + [old[sp + i] + sp_end[i] for i in range(sp)]
+                found = True
+        if not found:
+            conv.attribute.append(onnx.helper.make_attribute("pads", sp_beg + sp_end))
+        for idx, inp in enumerate(conv.input):
+            if inp == n.output[0]:
+                conv.input[idx] = n.input[0]
+        to_remove.append(n)
+        fused += 1
+    for n in to_remove:
+        g.node.remove(n)
+    return fused
+
+
 def export_model_to_onnx(
     model: HSPENet,
     out_onnx: Path,
@@ -484,13 +586,17 @@ def export_model_to_onnx(
             )
 
     om = onnx.load(str(out_onnx))
+    n_pads_fused = fuse_causal_pads_into_convs(om)
     meta = {
         "sample_rate": str(model.cfg.sample_rate),
         "hop_size": str(model.cfg.hop_size),
         "fmin": str(fmin_val),
         "fmax": str(fmax_val),
         "causal": str(model.cfg.causal),
+        "use_bigru": str(model.cfg.use_bigru),
+        "symmetric_bigru": str(model.cfg.symmetric_bigru),
         "bpo": str(model.cfg.bpo),
+        "pads_fused": str(n_pads_fused),
     }
     for k, v in meta.items():
         p = om.metadata_props.add()

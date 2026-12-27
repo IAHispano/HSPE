@@ -1,0 +1,44 @@
+{
+  "offline": {
+    "source_run": "final_offline_65ep",
+    "protocol_selected_35ep_checkpoint": "D137",
+    "winner_architecture": "D",
+    "winner_preset": "tcn_bigru",
+    "decision_step": "primary_macro_pitch_f1",
+    "onnx_file": "hspe_offline.onnx",
+    "onnx_bytes": 4492210,
+    "onnx_sha256": "a511f83dca662f88700ba397f3152290bf89dc0413fd5f90d9e0588f53e46ae3",
+    "weights_file": "hspe_offline.pt",
+    "weights_sha256": "4ef76560522bc39bb2b002f97a5a7d63617fff4615e91eda29f43cc1b3ba1696",
+    "params": 585955,
+    "validation": {
+      "frames": 365793,
+      "pitch_f1_50c": 0.9330921853427326,
+      "voicing_f1": 0.9518621585469185
+    },
+    "runtime_check": {
+      "causal": false,
+      "tone_440_median_hz": 439.6947,
+      "tone_440_err_cents": 1.2018,
+      "tone_440_median_conf": 0.9962
+    }
+  },
+  "realtime": {
+    "source_run": "final_realtime_v2",
+    "preset": "tcn_realtime_v2",
+    "onnx_file": "hspe_realtime.onnx",
+    "onnx_bytes": 967943,
+    "onnx_sha256": "a0866aeb352bee3cef26eb2de7935e1d9b6cfe4182fc91bc9d8d6eabe004f80d",
+    "weights_file": "hspe_realtime.pt",
+    "weights_sha256": "9475f2e60e27715bc3a042bd3e0a101294b20a1ae366166a97d6d512577d7895",
+    "params": 122787,
+    "runtime_check": {
+      "causal": true,
+      "tone_440_median_hz": 440.8202,
+      "tone_440_err_cents": 3.2242,
+      "tone_440_median_conf": 0.9755,
+      "stream_max_pitch_diff_hz": 0.000640869140625,
+      "stream_max_conf_diff": 1.7881393432617188e-07
+    }
+  }
+}

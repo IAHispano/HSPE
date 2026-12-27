@@ -2,10 +2,11 @@
 
 Provides declarative presets for controlled ablations and full offline/realtime training:
   - tcn_offline   : Candidate A flagship (B=36, 100Hz, exact harmonic+valley stack, phase/IFD,
-                    dilated TimeSym TCN + FiLM, rich confidence head, ~170k params)
+                    dilated TimeSym TCN + FiLM, rich confidence head, ~20k params)
   - tcn_b48       : Higher-res B=48 (25c/bin) variant
   - tcn_no_phase  : Ablation without phase coherence / IFD
   - tcn_bigru     : Ablation adding lightweight FrequencySubsampleBiGRU on top of TCN
+  - tcn_bigru_sym : Offline BiGRU with time-reversal symmetric recurrent context
   - tcn_no_rich   : Ablation with minimal confidence head
   - tcn_wide      : Wider C=32 flagship (~32k params)
   - tcn_realtime  : Low-latency causal streaming variant (<= 30-40 ms total lookahead)
@@ -35,6 +36,7 @@ from .data import (
     build_loader,
     collate_fn,
     load_corpora,
+    split_corpora,
     resample_labels_continuous,
 )
 from .features import C1_HZ, DEFAULT_HOP_SIZE, SAMPLE_RATE
@@ -94,7 +96,7 @@ def make_preset_config(preset: str) -> HSPEConfig:
             use_bigru=False,
             use_rich_conf=True,
         )
-    if preset == "tcn_bigru":
+    if preset in ("tcn_bigru", "tcn_bigru_sym"):
         return HSPEConfig(
             bpo=36,
             channels=24,
@@ -103,6 +105,7 @@ def make_preset_config(preset: str) -> HSPEConfig:
             phase_windows=(960,),
             causal=False,
             use_bigru=True,
+            symmetric_bigru=preset == "tcn_bigru_sym",
             bigru_hidden=96,
             use_rich_conf=True,
         )
@@ -140,6 +143,32 @@ def make_preset_config(preset: str) -> HSPEConfig:
             use_bigru=False,
             use_rich_conf=True,
         )
+    if preset == "tcn_realtime_v2":
+        # Ultra-fast causal streaming flagship (>195x RT 1-core CPU, faster than SwiftF0):
+        # Single 60 ms hop-aligned STFT + rotated phase/IFD (30 ms STFT lookahead),
+        # B=24 log-freq grid (147 pitch bins), C=16 AVX2 NCHWc-fused causal TCN (4 blocks,
+        # +10 ms future tap on blk 0 -> 40 ms total lookahead), + causal 64-hidden GRU
+        # (0 ms lookahead, infinite causal room-reverb decay memory).
+        return HSPEConfig(
+            windows=(960,),
+            phase_windows=(960,),
+            harmonics=(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0),
+            phase_harmonics=(0.5, 1.0, 2.0, 3.0),
+            bpo=24,
+            channels=16,
+            proj_channels=8,
+            conf_channels=24,
+            blocks=(
+                (7, 1, 5, 1, 1, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, True),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=True,
+            use_bigru=True,
+            bigru_hidden=64,
+            use_rich_conf=True,
+        )
     raise ValueError(f"Unknown preset: {preset!r}")
 
 
@@ -172,21 +201,26 @@ class WarmupCosineScheduler(torch.optim.lr_scheduler.LambdaLR):
         return max(self.min_lr_factor, 0.5 * (1.0 + math.cos(math.pi * p)))
 
 
-def augment_batch(batch: dict, ctx: int, hop_size: int, device: torch.device) -> dict:
+def augment_batch(batch: dict, ctx: int, hop_size: int, device: torch.device, *, paired=False) -> dict:
     moved = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
-    return {
+    result = {
         "audio": augment.render(moved, ctx, hop_size=hop_size),
         "pitch": moved["pitch"],
     }
+    if paired:
+        # ChunkDataset already applied the crop and resampling. render leaves audio intact.
+        result["clean"] = moved["audio"][:, ctx:]
+    return result
 
 
-def rendered_batches(loader, ctx: int, hop_size: int, device: torch.device):
+def rendered_batches(loader, ctx: int, hop_size: int, device: torch.device, *, paired=False):
+    batches = iter(loader)  # start worker processes on the main thread
     queue: Queue = Queue(maxsize=2)
 
     def work():
         try:
-            for batch in loader:
-                queue.put(augment_batch(batch, ctx, hop_size, device))
+            for batch in batches:
+                queue.put(augment_batch(batch, ctx, hop_size, device, paired=paired))
             queue.put(None)
         except BaseException as e:
             queue.put(e)
@@ -283,7 +317,7 @@ def fit_platt(z: np.ndarray, y: np.ndarray) -> Tuple[float, float]:
     return float(res.x[0]), float(res.x[1])
 
 
-def calibrate_confidence(
+def score_clips(
     cfg: HSPEConfig,
     soup: dict,
     corpora,
@@ -294,8 +328,8 @@ def calibrate_confidence(
     clips_per_corpus: int = 120,
     max_seconds: float = 10.0,
     tol_cents: float = 50.0,
-) -> Tuple[dict, dict]:
-    """Platt-calibrate correctness_out so confidence >= 0.5 hits the F1-optimal operating point."""
+):
+    """Collect predictions on fixed augmented clips without updating model statistics."""
     net = HSPENet(cfg).to(device)
     net.load_state_dict(soup)
     net.eval()
@@ -345,6 +379,24 @@ def calibrate_confidence(
     z_all = torch.cat(zs).numpy()
     y_all = torch.cat(ys).numpy()
     v_all = torch.cat(vs).numpy()
+    return z_all, y_all, v_all
+
+
+def validation_metrics(z, y, voiced):
+    """Pitch and voicing F1 at a fixed 0.5 confidence threshold."""
+    if not len(z) or not np.isfinite(z).all():
+        raise ValueError("Invalid validation logits")
+    predicted = z >= 0
+    denom = max(1, predicted.sum() + voiced.sum())
+    return {
+        "frames": len(z),
+        "pitch_f1_50c": float(2 * y[predicted].sum() / denom),
+        "voicing_f1": float(2 * voiced[predicted].sum() / denom),
+    }
+
+
+def calibrate_confidence(cfg, soup, corpora, pools, rooms, device, seed):
+    z_all, y_all, v_all = score_clips(cfg, soup, corpora, pools, rooms, device, seed)
     rate = float((y_all > 0).mean())
     if len(z_all) < CALIB_MIN_FRAMES or not (CALIB_RATE_BOUNDS[0] < rate < CALIB_RATE_BOUNDS[1]):
         raise RuntimeError(f"Calibration stream degenerate: {len(z_all)} frames, rate={rate:.3f}")
@@ -381,6 +433,9 @@ def main():
     parser = argparse.ArgumentParser(description="Train HSPE (Harmonic-Spectral Pitch Estimation)")
     parser.add_argument("--dataset", type=Path, default=Path("dataset/train"))
     parser.add_argument("--corpora", choices=("base", "full"), default="full")
+    parser.add_argument("--validation-corpora", choices=("base", "full"), default=None)
+    parser.add_argument("--validate-every", type=int, default=0,
+                        help="Save and score uncalibrated weights every N epochs (0 disables)")
     parser.add_argument("--preset", default="tcn_offline")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--epochs", type=int, default=160)
@@ -393,7 +448,7 @@ def main():
     parser.add_argument("--decay-frac", type=float, default=0.35)
     parser.add_argument("--chunk-seconds", type=float, default=1.6)
     parser.add_argument("--ctx-seconds", type=float, default=2.0)
-    parser.add_argument("--margin-seconds", type=float, default=0.4)
+    parser.add_argument("--margin-seconds", type=float, default=None)
     parser.add_argument("--pitch-shift-prob", type=float, default=0.45)
     parser.add_argument("--fine-cents-weight", type=float, default=0.35)
     parser.add_argument("--velocity-weight", type=float, default=0.15)
@@ -402,8 +457,30 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--amp", choices=("bf16", "fp16", "off"), default="bf16")
     parser.add_argument("--keep-epoch-ckpts", action="store_true")
-    parser.add_argument("--dry-run", action="store_true", help="Run 2 steps only to verify pipeline without training")
+    parser.add_argument("--resume", action="store_true", help="Continue from the last completed epoch")
+    parser.add_argument("--pause-after", type=int, help="Stop at this completed epoch without changing the LR schedule")
+    parser.add_argument("--dry-run", action="store_true", help="Run two optimizer steps without saving weights")
+    v2 = parser.add_argument_group("HSPE v2 experiments")
+    v2.add_argument("--init-weights", type=Path, help="Warm-start from an uncalibrated raw checkpoint")
+    v2.add_argument("--clean-teacher", type=Path, help="Frozen HSPE weights for paired clean-view distillation")
+    v2.add_argument("--teacher-weight", type=float, help="Distillation weight (default 0.2 with a teacher)")
+    v2.add_argument("--interval-weight", type=float, default=0.0, help="Signed interval loss weight")
+    v2.add_argument("--draw-seed", type=int, help="Change training examples and degradations while keeping splits fixed")
+    parser.add_argument("--split-file", type=Path, default=None, help="Load pre-audited fixed train/calibration/validation split JSON")
+    parser.add_argument("--eval-seed", type=int, default=None, help="Fixed seed for calibration/validation rendering (validation uses eval_seed + 1)")
+    parser.add_argument("--cold-start-prob", type=float, default=0.0, help="Probability of slicing off left margin so causal models train on true t=0 utterance starts")
     args = parser.parse_args()
+    pause_after = vars(args).pop("pause_after")
+    if pause_after is not None and (args.dry_run or not 1 <= pause_after < args.epochs):
+        parser.error("--pause-after requires a non-dry run and an epoch before the final epoch")
+    if args.teacher_weight is not None and args.clean_teacher is None:
+        parser.error("--teacher-weight requires --clean-teacher")
+    if args.clean_teacher is not None and args.teacher_weight is None:
+        args.teacher_weight = 0.2
+    if args.teacher_weight is not None and not 0 < args.teacher_weight < math.inf:
+        parser.error("--teacher-weight must be finite and positive")
+    if not 0 <= args.interval_weight < math.inf:
+        parser.error("--interval-weight must be finite and nonnegative")
 
     if torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -413,6 +490,13 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     cfg = make_preset_config(args.preset)
 
+    if args.margin_seconds is None:
+        if cfg.causal:
+            args.margin_seconds = 0.64 if cfg.use_bigru else 1.12
+        else:
+            args.margin_seconds = 0.60
+    if not 0 <= args.margin_seconds <= args.ctx_seconds:
+        parser.error("margin must be between zero and ctx-seconds")
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     model = HSPENet(cfg).to(device)
@@ -421,11 +505,26 @@ def main():
     print(
         f"[HSPE] preset={args.preset} params={n_params:,} bpo={cfg.bpo} "
         f"n_pitch={model.n_pitch} hop={cfg.hop_size} causal={cfg.causal} "
-        f"neural_rf=(-{rf_l*10}ms, +{rf_r*10}ms)",
+        f"conv_rf=(-{rf_l*10}ms, +{rf_r*10}ms) recurrent={cfg.use_bigru}",
         flush=True,
     )
 
-    corpora = load_corpora(args.dataset, preset=args.corpora)
+    if args.split_file is not None:
+        from .splits import load_fixed_splits
+
+        if args.validation_corpora and args.validation_corpora != args.corpora:
+            parser.error("--split-file cannot be combined with a different --validation-corpora")
+        corpora, calibration, validation = load_fixed_splits(
+            args.dataset, args.split_file, preset=args.corpora
+        )
+    else:
+        corpora, calibration, validation = split_corpora(
+            load_corpora(args.dataset, preset=args.corpora), args.seed
+        )
+        if args.validation_corpora and args.validation_corpora != args.corpora:
+            _, _, validation = split_corpora(load_corpora(args.dataset, preset=args.validation_corpora), args.seed)
+    print(f"[HSPE] device={device} split sizes (train/calibration/validation)="
+          f"{[sum(len(ds) for ds, _ in part) for part in (corpora, calibration, validation)]}", flush=True)
     pools, rooms = load_pools(str(args.dataset / "augmentation"))
     print(
         "[HSPE] corpora="
@@ -434,7 +533,7 @@ def main():
     )
 
     loader, sampler = build_loader(
-        seed=args.seed,
+        seed=args.seed if args.draw_seed is None else args.draw_seed,
         workers=args.workers,
         corpora=corpora,
         pools=pools,
@@ -447,7 +546,7 @@ def main():
         fmin=cfg.fmin,
         fmax=cfg.fmax_pitch,
         pitch_shift_prob=args.pitch_shift_prob,
-        epoch_samples=args.batch_size * 3 if args.dry_run else args.epoch_samples,
+        epoch_samples=args.batch_size * 2 if args.dry_run else args.epoch_samples,
     )
 
     ctx_drop = int(round((args.ctx_seconds - args.margin_seconds) * SAMPLE_RATE / cfg.hop_size)) * cfg.hop_size
@@ -469,12 +568,66 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     epochs_dir = args.out / "epochs"
     epochs_dir.mkdir(exist_ok=True)
-    (args.out / "config.json").write_text(
+    checkpoint = args.out / "latest.pt"
+    config_path = args.out / "config.json"
+    first_epoch = 1
+    splits = {name: {ds.name: ds.indices for ds, _ in part}
+              for name, part in zip(("train", "calibration", "validation"), (corpora, calibration, validation))}
+    teacher = None
+    experiment = bool(args.init_weights or args.clean_teacher or args.interval_weight)
+    if experiment:
+        from .v2 import distill_loss, interval_loss, load_source
+
+        if args.init_weights:
+            initial, args.init_sha256 = load_source(args.init_weights, splits, cfg, teacher=False)
+            model.load_state_dict(initial.state_dict())
+            del initial
+        if args.clean_teacher:
+            teacher, args.teacher_sha256 = load_source(args.clean_teacher, splits, cfg, teacher=True)
+            teacher.to(device)
+    # Preserve the configuration schema of existing runs, including --resume.
+    omit = {"draw_seed"} if args.draw_seed is None else set()
+    if args.split_file is None:
+        omit.add("split_file")
+    if args.eval_seed is None:
+        omit.add("eval_seed")
+    if not args.cold_start_prob:
+        omit.add("cold_start_prob")
+    if not experiment:
+        omit.update(("init_weights", "clean_teacher", "teacher_weight", "interval_weight"))
+    calib_eval_seed = args.seed if args.eval_seed is None else args.eval_seed
+    val_eval_seed = calib_eval_seed + 1
+    train_config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k not in omit}
+    settings = {k: v for k, v in train_config.items() if k not in ("resume", "workers")}
+    if checkpoint.exists():
+        if not args.resume:
+            parser.error(f"{checkpoint} already exists. Use --resume or choose a new output directory")
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        state["settings"].setdefault("validate_every", 0)
+        if state["settings"] != settings or state["splits"] != splits or HSPEConfig.from_dict(state["model"]) != cfg:
+            parser.error("Checkpoint settings, model or dataset split changed")
+        model.load_state_dict(state["state_dict"])
+        opt.load_state_dict(state["optimizer"])
+        sched.load_state_dict(state["scheduler"])
+        scaler.load_state_dict(state["scaler"])
+        first_epoch = state["epoch"] + 1
+        if pause_after is not None and first_epoch > pause_after:
+            print(f"[HSPE] Already reached pause target {pause_after}", flush=True)
+            return
+        if first_epoch > args.epochs and all(
+            (args.out / name).is_file() for name in ("weights.pt", "calibration.json", "validation.json")
+        ):
+            print("[HSPE] Training and validation already complete", flush=True)
+            return
+        print(f"[HSPE] Resuming at epoch {first_epoch}", flush=True)
+        del state
+    (args.out / "splits.json").write_text(json.dumps(splits) + "\n")
+    config_path.write_text(
         json.dumps(
             {
                 "preset": args.preset,
                 "model": cfg.to_dict(),
-                "train": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+                "train": train_config,
                 "params": n_params,
             },
             indent=2,
@@ -486,22 +639,38 @@ def main():
     log_centers = model.log_pitch_centers
     max_epochs = 1 if args.dry_run else args.epochs
 
-    with open(args.out / "train_log.jsonl", "w") as log_fh:
-        for epoch in range(1, max_epochs + 1):
+    log_path = args.out / "train_log.jsonl"
+    if first_epoch > 1:
+        rows = log_path.read_text().splitlines()[:first_epoch - 1]
+        log_path.write_text("".join(row + "\n" for row in rows))
+    margin_frames = int(round(args.margin_seconds * SAMPLE_RATE / cfg.hop_size))
+    margin_samples = margin_frames * cfg.hop_size
+    cold_rng = np.random.default_rng(args.seed + 7919)
+    with open(log_path, "a" if first_epoch > 1 else "w") as log_fh:
+        for epoch in range(first_epoch, max_epochs + 1):
             t0 = time.time()
             sampler.set_epoch(epoch)
             model.train()
             agg: Dict[str, List[float]] = {}
             steps = 0
-            for aug in rendered_batches(loader, ctx_drop, cfg.hop_size, device):
+            for aug in rendered_batches(loader, ctx_drop, cfg.hop_size, device, paired=teacher is not None):
                 opt.zero_grad(set_to_none=True)
+                cold_cut = args.cold_start_prob > 0.0 and margin_frames > 0 and cold_rng.random() < args.cold_start_prob
                 with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-                    plogits, clogits, vlogits = model(aug["audio"])
+                    if teacher is not None:
+                        with torch.no_grad():
+                            clean_pitch, _, clean_voice = teacher(aug["clean"])
+                            if cold_cut:
+                                clean_pitch = clean_pitch[:, margin_frames:]
+                                clean_voice = clean_voice[:, margin_frames:]
+                    audio_in = aug["audio"][:, margin_samples:] if cold_cut else aug["audio"]
+                    pitch_tgt = aug["pitch"][:, margin_frames:] if cold_cut else aug["pitch"]
+                    plogits, clogits, vlogits = model(audio_in)
                     loss, m = compute_hspe_loss(
                         plogits,
                         clogits,
                         vlogits,
-                        aug["pitch"],
+                        pitch_tgt,
                         log_centers,
                         decode_window=cfg.decode_window,
                         fine_cents_weight=args.fine_cents_weight,
@@ -509,6 +678,21 @@ def main():
                         voicing_weight=args.voicing_weight,
                         bpo=cfg.bpo,
                     )
+                if experiment:
+                    if teacher is not None:
+                        distill, stats = distill_loss(
+                            plogits, vlogits, clean_pitch, clean_voice, pitch_tgt,
+                            log_centers, teacher.cfg.decode_window,
+                            teacher_log_centers=teacher.log_pitch_centers,
+                        )
+                        loss = loss + args.teacher_weight * distill
+                        m.update({key: float(value) for key, value in stats.items()})
+                    if args.interval_weight:
+                        interval = interval_loss(plogits, pitch_tgt, cfg.bpo)
+                        loss = loss + args.interval_weight * interval
+                        m["interval_nll"] = float(interval.detach())
+                    m["supervised_loss"] = m["loss"]
+                    m["loss"] = float(loss.detach())
                 if not math.isfinite(m["loss"]):
                     raise RuntimeError(f"Non-finite loss at epoch {epoch}, step {steps + 1}")
                 if scaler.is_enabled():
@@ -519,17 +703,32 @@ def main():
                     scaler.update()
                 else:
                     loss.backward()
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0, error_if_nonfinite=True)
                     opt.step()
                 sched.step()
                 steps += 1
                 for k, v in m.items():
                     if not math.isnan(v):
                         agg.setdefault(k, []).append(v)
-                if args.dry_run and steps >= 2:
-                    break
+                if not args.dry_run and (steps == 10 or steps % 100 == 0):
+                    print(f"[HSPE] epoch={epoch} step={steps}/{len(loader)} "
+                          f"loss={np.mean(agg['loss'][-100:]):.4f} "
+                          f"rpa50={np.mean(agg.get('rpa50', [0])[-100:]):.4f} "
+                          f"elapsed={time.time()-t0:.1f}s", flush=True)
 
+
+            if args.dry_run and steps != 2:
+                raise RuntimeError(f"Expected two smoke-test steps, got {steps}")
             row = {k: round(sum(v) / len(v), 4) for k, v in agg.items()}
+            if not args.dry_run and args.validate_every > 0 and epoch % args.validate_every == 0:
+                # The fixed validation split is independent of benchmark and calibration.
+                # Variable-length validation should not trigger fresh cuDNN searches.
+                with torch.backends.cudnn.flags(enabled=True, benchmark=False, allow_tf32=True), torch.random.fork_rng(devices=[]):
+                    scores = score_clips(cfg, model.state_dict(), validation, pools, rooms,
+                                         device=device, seed=val_eval_seed)
+                row["validation_raw"] = validation_metrics(*scores)
+                torch.save({"config": cfg.to_dict(), "state_dict": model.state_dict()},
+                           epochs_dir / f"raw_{epoch:04d}.pt")
             row.update(
                 epoch=epoch,
                 total=args.epochs,
@@ -546,10 +745,26 @@ def main():
                     epochs_dir / f"epoch_{epoch:04d}.pt",
                 )
 
+            if not args.dry_run:
+                tmp = checkpoint.with_suffix(".tmp")
+                torch.save({"epoch": epoch, "state_dict": model.state_dict(), "settings": settings,
+                            "optimizer": opt.state_dict(), "scheduler": sched.state_dict(),
+                            "scaler": scaler.state_dict(), "model": cfg.to_dict(), "splits": splits}, tmp)
+                os.replace(tmp, checkpoint)
+                if epoch == pause_after:
+                    print(f"[HSPE] Paused after saving epoch {epoch}", flush=True)
+                    return
+
     if args.dry_run:
         print("[HSPE] Dry-run succeeded cleanly!", flush=True)
         return
 
+    del loader
+    # Calibration uses hundreds of different clip lengths. Avoid a full cuDNN
+    # algorithm search for every new shape and release cached training buffers.
+    torch.backends.cudnn.benchmark = False
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
     swa_paths = [epochs_dir / f"epoch_{e:04d}.pt" for e in range(swa_start, args.epochs + 1)]
     print(f"[HSPE] Finalizing SWA over {len(swa_paths)} checkpoints ({swa_start}..{args.epochs})...", flush=True)
     soup = swa_average(swa_paths)
@@ -569,12 +784,17 @@ def main():
         margin_seconds=args.margin_seconds,
     )
     soup, calib_info = calibrate_confidence(
-        cfg, soup, corpora, pools, rooms, device=device, seed=args.seed
+        cfg, soup, calibration, pools, rooms, device=device, seed=calib_eval_seed
     )
     weights_path = args.out / "weights.pt"
     torch.save({"config": cfg.to_dict(), "state_dict": soup, "calibration": calib_info}, weights_path)
     (args.out / "calibration.json").write_text(json.dumps(calib_info, indent=2) + "\n")
     print(f"[HSPE] Saved {weights_path} | calibration={calib_info}", flush=True)
+
+    z, y, voiced = score_clips(cfg, soup, validation, pools, rooms, device, val_eval_seed)
+    validation_info = validation_metrics(z, y, voiced)
+    (args.out / "validation.json").write_text(json.dumps(validation_info, indent=2) + "\n")
+    print(f"[HSPE] Held-out validation: {validation_info}", flush=True)
 
     if not args.keep_epoch_ckpts:
         for p in swa_paths:

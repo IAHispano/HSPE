@@ -1,64 +1,73 @@
 #!/usr/bin/env bash
-# HSPE (Harmonic-Spectral Pitch Estimation) Controlled Ablation Ladder + Final Offline & Realtime Training Suite
+# HSPE controlled ablations and final training. Re-run to resume at epoch boundaries.
 set -euo pipefail
 
 PY="${PY:-.venv/bin/python}"
 TRAIN_DATA="${TRAIN_DATA:-dataset/train}"
 EVAL_HOOK="${EVAL_HOOK:-}"
+BATCH_SIZE="${BATCH_SIZE:-16}"
+WORKERS="${WORKERS:-4}"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
-export_and_eval() {
-    local run_dir="$1"
-    local tag="$2"
-    echo "=== Exporting ONNX: ${tag} (${run_dir}) ==="
-    "$PY" -m hspe.export_onnx --weights "${run_dir}/weights.pt" --out "${run_dir}/model.onnx"
-    if [[ -n "$EVAL_HOOK" && -x "$EVAL_HOOK" ]]; then
-        "$EVAL_HOOK" "${run_dir}" "${tag}"
-    fi
-}
-
-PHASE="${1:-ablation}"
-
-if [[ "$PHASE" == "ablation" ]]; then
-    # Phase 1: Fast controlled ablations (35 epochs x 12k samples)
-    # 1A: Flagship HSPE-TCN (B=36, phase/IFD, rich confidence head) on full curated corpus
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset tcn_offline \
-        --out runs/abl_tcn_offline --epochs 35 --epoch-samples 12000 --batch-size 24 --workers 6
-    export_and_eval runs/abl_tcn_offline "abl_tcn_offline"
-
-    # 1B: Dilated TCN vs. TCN + Bottleneck BiGRU
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset tcn_bigru \
-        --out runs/abl_tcn_bigru --epochs 35 --epoch-samples 12000 --batch-size 24 --workers 6
-    export_and_eval runs/abl_tcn_bigru "abl_tcn_bigru"
-
-    # 1C: Phase Coherence / IFD ablation (OFF)
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset tcn_no_phase \
-        --out runs/abl_tcn_no_phase --epochs 35 --epoch-samples 12000 --batch-size 24 --workers 6
-    export_and_eval runs/abl_tcn_no_phase "abl_tcn_no_phase"
-
-    # 1D: Finer 25c/bin (B=48) grid vs 33.3c/bin (B=36)
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset tcn_b48 \
-        --out runs/abl_tcn_b48 --epochs 35 --epoch-samples 12000 --batch-size 24 --workers 6
-    export_and_eval runs/abl_tcn_b48 "abl_tcn_b48"
-
-    # 1E: Base speech+music corpus ONLY vs. Full curated singing+synthetic corpus
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora base --preset tcn_offline \
-        --out runs/abl_base_data --epochs 35 --epoch-samples 12000 --batch-size 24 --workers 6
-    export_and_eval runs/abl_base_data "abl_base_data"
-
-elif [[ "$PHASE" == "final_offline" ]]; then
-    # Phase 2: Full Offline Zero-Lag Model training
-    PRESET="${2:-tcn_offline}"
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset "$PRESET" \
-        --out runs/final_offline --epochs 160 --epoch-samples 16000 --batch-size 24 --workers 6
-    export_and_eval runs/final_offline "final_offline_${PRESET}"
-
-elif [[ "$PHASE" == "final_realtime" ]]; then
-    # Phase 3: Full Causal Low-Latency Streaming Variant (30-40 ms bounded lookahead)
-    "$PY" -m hspe.train --dataset "$TRAIN_DATA" --corpora full --preset tcn_realtime \
-        --out runs/final_realtime --epochs 160 --epoch-samples 16000 --batch-size 24 --workers 6
-    export_and_eval runs/final_realtime "final_realtime"
-
-else
-    echo "Usage: $0 [ablation | final_offline [preset] | final_realtime]"
+if [[ -n "$EVAL_HOOK" && ! -x "$EVAL_HOOK" ]]; then
+    echo "Evaluation hook is not executable: $EVAL_HOOK" >&2
     exit 1
 fi
+
+run_model() {
+    local tag="$1" preset="$2" corpora="$3" epochs="$4" samples="$5"
+    local dir="runs/$tag"
+    local validation_interval=0
+    if [[ "$tag" == final_* ]]; then validation_interval=10; fi
+    echo "=== $(date -Is) Training $tag ==="
+    "$PY" -u -m hspe.train --dataset "$TRAIN_DATA" --corpora "$corpora" --preset "$preset" \
+        --out "$dir" --epochs "$epochs" --epoch-samples "$samples" --batch-size "$BATCH_SIZE" \
+        --workers "$WORKERS" --validation-corpora full --validate-every "$validation_interval" \
+        --resume --keep-epoch-ckpts
+    if [[ ! -s "$dir/export.json" || ! -s "$dir/model.onnx" || "$dir/weights.pt" -nt "$dir/model.onnx" ]]; then
+        "$PY" -m hspe.export_onnx --weights "$dir/weights.pt" --out "$dir/model.onnx"
+    fi
+    if [[ -n "$EVAL_HOOK" && ! "$dir/.evaluated" -nt "$dir/model.onnx" ]]; then
+        "$EVAL_HOOK" "$dir" "$tag"
+        touch "$dir/.evaluated"
+    fi
+    echo "=== $(date -Is) Finished $tag ==="
+}
+
+case "${1:-ablation}" in
+    ablation)
+        # Keep independent experiments running if an export or external evaluation fails.
+        failed=()
+        for preset in tcn_offline tcn_bigru tcn_no_phase tcn_b48 base_data; do
+            model="$preset"
+            mix=full
+            if [[ "$preset" == base_data ]]; then model=tcn_offline; mix=base; fi
+            set +e
+            (set -e; run_model "abl_$preset" "$model" "$mix" 35 12000)
+            status=$?
+            set -e
+            if ((status != 0)); then
+                echo "FAILED abl_$preset (status $status)" >&2
+                failed+=("$preset")
+            fi
+        done
+        if ((${#failed[@]})); then
+            echo "Incomplete ablations: ${failed[*]}" >&2
+            exit 1
+        fi
+        ;;
+    final)
+        # A failed export or evaluation must not cancel the other training job.
+        status=0
+        for phase in final_offline final_realtime; do
+            if ! bash "$0" "$phase"; then
+                echo "FAILED $phase" >&2
+                status=1
+            fi
+        done
+        exit "$status"
+        ;;
+    final_offline) run_model final_offline "${2:-tcn_bigru_sym}" full 160 16000 ;;
+    final_realtime) run_model final_realtime tcn_realtime full 160 16000 ;;
+    *) echo "Usage: $0 [ablation | final | final_offline [preset] | final_realtime]" >&2; exit 1 ;;
+esac

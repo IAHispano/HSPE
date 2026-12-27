@@ -1,0 +1,113 @@
+"""Tests for standalone HSPE interfaces: CLI, fixed singer-disjoint splits, and causal streaming parity."""
+
+from __future__ import annotations
+
+import csv
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+
+from hspe import HSPE, HSPENet
+from hspe.cli import main as cli_main
+from hspe.export_onnx import export_model_to_onnx
+from hspe.splits import load_fixed_splits
+from hspe.train import make_preset_config
+
+
+class ReleaseInterfaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+
+        torch.manual_seed(0)
+        offline_model = HSPENet(make_preset_config("tcn_offline")).eval()
+        cls.offline_onnx = cls.root / "offline.onnx"
+        export_model_to_onnx(offline_model, cls.offline_onnx, verify=True)
+
+        realtime_model = HSPENet(make_preset_config("tcn_realtime")).eval()
+        cls.realtime_onnx = cls.root / "realtime.onnx"
+        export_model_to_onnx(realtime_model, cls.realtime_onnx, verify=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_cli_outputs(self):
+        t = np.arange(8000, dtype=np.float32) / 16000.0
+        tone = (0.3 * np.sin(2 * np.pi * 330.0 * t)).astype(np.float32)
+        wav = self.root / "sample.wav"
+        sf.write(wav, tone, 16000)
+
+        for ext in (".csv", ".npy", ".npz", ".json"):
+            out = self.root / f"pitch{ext}"
+            rc = cli_main([str(wav), "--model", str(self.offline_onnx), "--out", str(out), "--threads", "1"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out.is_file())
+
+        with (self.root / "pitch.csv").open() as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(len(rows), 50)
+        arr = np.load(self.root / "pitch.npy")
+        self.assertEqual(arr.shape, (50,))
+        data = np.load(self.root / "pitch.npz")
+        self.assertEqual(data["pitch_hz"].shape, (50,))
+        payload = json.loads((self.root / "pitch.json").read_text())
+        self.assertEqual(payload["frames"], 50)
+
+    def test_causal_streaming_matches_batch_across_irregular_chunks(self):
+        rng = np.random.default_rng(7)
+        audio = (0.25 * rng.standard_normal(16000 * 2)).astype(np.float32)
+        detector = HSPE(str(self.realtime_onnx), device="cpu", threads=1)
+        batch = detector.detect(audio, sample_rate=16000, fmin=50.0, fmax=2000.0)
+
+        stream = detector.stream(fmin=50.0, fmax=2000.0)
+        chunks = [320, 457, 160, 1280, 913, 1600]
+        pos = 0
+        p_parts, c_parts, t_parts = [], [], []
+        idx = 0
+        while pos < len(audio):
+            step = chunks[idx % len(chunks)]
+            res = stream.push(audio[pos : pos + step], sample_rate=16000)
+            if len(res.pitch_hz):
+                p_parts.append(res.pitch_hz)
+                c_parts.append(res.confidence)
+                t_parts.append(res.timestamps)
+            pos += step
+            idx += 1
+        tail = stream.flush()
+        if len(tail.pitch_hz):
+            p_parts.append(tail.pitch_hz)
+            c_parts.append(tail.confidence)
+            t_parts.append(tail.timestamps)
+
+        p_stream = np.concatenate(p_parts)
+        c_stream = np.concatenate(c_parts)
+        t_stream = np.concatenate(t_parts)
+        np.testing.assert_allclose(t_stream, batch.timestamps, atol=1e-12)
+        np.testing.assert_allclose(p_stream, batch.pitch_hz, rtol=1e-5, atol=1e-4)
+        np.testing.assert_allclose(c_stream, batch.confidence, atol=1e-5)
+
+    def test_fixed_split_loader_and_leak_detection(self):
+        split_file = Path("runs/finals/split.json")
+        if split_file.is_file() and Path("dataset/train/PTDB/audio").is_dir():
+            tr, cal, val = load_fixed_splits("dataset/train", split_file, preset="full")
+            self.assertEqual(sum(len(ds) for ds, _ in tr), 28095)
+            self.assertEqual(sum(len(ds) for ds, _ in cal), 1051)
+            self.assertEqual(sum(len(ds) for ds, _ in val), 1068)
+
+            bad = json.loads(split_file.read_text())
+            bad["validation"]["PTDB"].append(bad["train"]["PTDB"][0])
+            bad_path = self.root / "bad_split.json"
+            bad_path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "leaks clip IDs"):
+                load_fixed_splits("dataset/train", bad_path, preset="full")
+
+
+if __name__ == "__main__":
+    unittest.main()

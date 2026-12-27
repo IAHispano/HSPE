@@ -233,6 +233,17 @@ class HarmoTemporalBlock(nn.Module):
         return F.relu(x + h)
 
 
+def recurrent_context(gru: nn.GRU, seq: torch.Tensor, symmetric: bool) -> torch.Tensor:
+    """Pool both time orientations before the projection, sharing the entire GRU."""
+    if not symmetric:
+        return gru(seq)[0]
+    # A bidirectional GRU alone has distinct parameters for the two directions.
+    # F(x) = (G(x) + reverse(G(reverse(x)))) / 2 commutes with time reversal.
+    paired = torch.cat((seq, seq.flip(1)), dim=0)
+    original, reversed_input = gru(paired)[0].chunk(2, dim=0)
+    return 0.5 * (original + reversed_input.flip(1))
+
+
 class FrequencySubsampleBiGRU(nn.Module):
     """Lightweight frequency-pooled bidirectional (or causal) GRU context modulator."""
 
@@ -242,8 +253,10 @@ class FrequencySubsampleBiGRU(nn.Module):
         n_freq: int,
         gru_hidden: int = 96,
         causal: bool = False,
+        symmetric: bool = False,
     ):
         super().__init__()
+        self.symmetric = symmetric
         self.pool_stride = 4
         pooled_f = math.ceil(n_freq / self.pool_stride)
         self.down = nn.Sequential(
@@ -272,7 +285,7 @@ class FrequencySubsampleBiGRU(nn.Module):
         B, C, F_len, T = x.shape
         d = self.down(x)
         seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
-        out, _ = self.gru(seq)
+        out = recurrent_context(self.gru, seq, self.symmetric)
         out = self.proj(out)
         out = out.reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
         up = F.interpolate(out, size=(F_len, T), mode="bilinear", align_corners=False)
@@ -309,6 +322,7 @@ class HSPEConfig:
 
     causal: bool = False
     use_bigru: bool = False
+    symmetric_bigru: bool = False
     bigru_hidden: int = 96
     use_rich_conf: bool = True
     decode_window: int = 1
@@ -338,6 +352,8 @@ class HSPENet(nn.Module):
         super().__init__()
         self.cfg = cfg or HSPEConfig()
         c = self.cfg
+        if c.symmetric_bigru and (c.causal or not c.use_bigru):
+            raise ValueError("symmetric_bigru requires a noncausal BiGRU")
 
         self.frontend = HSPEFrontend(
             sample_rate=c.sample_rate,
@@ -404,6 +420,7 @@ class HSPENet(nn.Module):
                 n_freq=self.frontend.out_freq_bins,
                 gru_hidden=c.bigru_hidden,
                 causal=c.causal,
+                symmetric=c.symmetric_bigru,
             )
             if c.use_bigru
             else None
@@ -535,6 +552,7 @@ class HSPENet(nn.Module):
         return self.forward_features(feats, aux_cues)
 
     def receptive_field_frames(self) -> Tuple[int, int]:
+        """Convolutional context through the confidence head, excluding STFT and GRU."""
         left = 2 if self.cfg.causal else 1
         right = 0 if self.cfg.causal else 1
         for _fk, _fd, tk, td, ft, _uf in self.cfg.blocks:
@@ -547,6 +565,15 @@ class HSPENet(nn.Module):
                 r = span // 2
             left += l
             right += r
+            if _uf:
+                # FiLM conditions on the block output through a second temporal conv.
+                film_span = 4 * max(1, td)
+                left += film_span if self.cfg.causal else film_span // 2
+                right += 0 if self.cfg.causal else film_span // 2
+        for layer in self.conf_head:
+            if isinstance(layer, TemporalConv1d):
+                left += layer.span if self.cfg.causal else layer.span // 2
+                right += 0 if self.cfg.causal else layer.span // 2
         return left, right
 
 

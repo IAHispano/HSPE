@@ -1,0 +1,160 @@
+{
+  "singers": {
+    "VocalSet": {
+      "train": [
+        "female4",
+        "female6",
+        "female1",
+        "female9",
+        "female3",
+        "female8",
+        "female5",
+        "male3",
+        "male9",
+        "male11",
+        "male6",
+        "male5",
+        "male4",
+        "male2",
+        "male1",
+        "male8"
+      ],
+      "calibration": [
+        "female7",
+        "male10"
+      ],
+      "validation": [
+        "female2",
+        "male7"
+      ]
+    },
+    "GTSinger": {
+      "train": [
+        "DE-Soprano-1",
+        "ZH-Alto-1",
+        "ES-Soprano-1",
+        "RU-Alto-1",
+        "KO-Soprano-1",
+        "KO-Soprano-2",
+        "EN-Alto-1",
+        "EN-Alto-2",
+        "FR-Soprano-1",
+        "FR-Tenor-1",
+        "ES-Bass-1",
+        "ZH-Tenor-1",
+        "KO-Tenor-1",
+        "DE-Tenor-1",
+        "IT-Bass-2",
+        "IT-Bass-1"
+      ],
+      "calibration": [
+        "IT-Soprano-1",
+        "JA-Tenor-1"
+      ],
+      "validation": [
+        "JA-Soprano-1",
+        "EN-Tenor-1"
+      ]
+    }
+  },
+  "excluded_derived": [
+    7,
+    23,
+    63,
+    190,
+    197,
+    248,
+    302,
+    352,
+    427,
+    455,
+    459,
+    468,
+    543,
+    582,
+    638,
+    649,
+    678,
+    747,
+    814,
+    820,
+    834,
+    835,
+    944,
+    945,
+    997,
+    1025,
+    1116,
+    1216,
+    1278,
+    1293,
+    1479,
+    1521,
+    1533,
+    1536,
+    1564,
+    1608,
+    1670,
+    1692,
+    1698,
+    1700,
+    1713,
+    1876,
+    2094,
+    2102,
+    2168,
+    2215,
+    2219,
+    2237,
+    2272,
+    2328,
+    2487,
+    2510,
+    2522,
+    2599,
+    2621,
+    2753,
+    2758,
+    2803,
+    2849,
+    2860,
+    2868,
+    2882,
+    2903
+  ],
+  "counts": {
+    "train": {
+      "PTDB": 4530,
+      "MOCHA": 3540,
+      "CMUArctic": 3241,
+      "VocalSet": 2877,
+      "GTSinger": 2359,
+      "SynthSing": 2851,
+      "MDBStemSynth": 214,
+      "NSynth": 8483
+    },
+    "calibration": {
+      "PTDB": 94,
+      "MOCHA": 74,
+      "CMUArctic": 68,
+      "VocalSet": 365,
+      "GTSinger": 278,
+      "SynthSing": 44,
+      "MDBStemSynth": 8,
+      "NSynth": 120
+    },
+    "validation": {
+      "PTDB": 94,
+      "MOCHA": 74,
+      "CMUArctic": 68,
+      "VocalSet": 368,
+      "GTSinger": 294,
+      "SynthSing": 42,
+      "MDBStemSynth": 8,
+      "NSynth": 120
+    }
+  },
+  "unique_pcm": 30214,
+  "verified_donors": 814,
+  "excluded_count": 63
+}

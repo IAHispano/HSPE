@@ -20,16 +20,46 @@ FMIN = 32.70319566257483
 FMAX = 2134.0
 SILENCE_PEAK = 1e-3
 
-# Offline symmetric context margins for exact chunked / streaming parity
-# (blocks ±36 + conf_head ±10 + 1920-STFT ±6 = ±52 frames -> use 56)
-OFFLINE_LEFT_FRAMES = 56    # 560 ms
-OFFLINE_RIGHT_FRAMES = 56   # 560 ms
-OFFLINE_WINDOW_FRAMES = 3000  # 30 s
+DEFAULT_HF_REPO = "IAHispano/HSPE"
+MODEL_VARIANTS = {
+    "offline": "hspe_offline.onnx",
+    "realtime": "hspe_realtime.onnx",
+    "hspe_offline": "hspe_offline.onnx",
+    "hspe_realtime": "hspe_realtime.onnx",
+    "hspe_offline.onnx": "hspe_offline.onnx",
+    "hspe_realtime.onnx": "hspe_realtime.onnx",
+}
 
-# Realtime causal context margins (matches tcn_realtime: 960-win half = 30 ms right lookahead,
-# causal blocks -72 + conf_head -20 + 960-STFT -3 = -95 frames left history -> use 96)
-REALTIME_LEFT_FRAMES = 96   # 960 ms history
-REALTIME_RIGHT_FRAMES = 4   # 40 ms lookahead (covers 30 ms half-window of 960 STFT)
+
+def resolve_model_path(
+    model: str | os.PathLike = "offline",
+    repo_id: str = DEFAULT_HF_REPO,
+    cache_dir: Optional[str] = None,
+) -> str:
+    """Resolve a local ONNX path or auto-download a pretrained HSPE variant from Hugging Face."""
+    raw = os.fspath(model)
+    if os.path.isfile(raw):
+        return raw
+    key = raw.strip().lower()
+    if key in MODEL_VARIANTS:
+        try:
+            from huggingface_hub import hf_hub_download
+        except ImportError as exc:
+            raise ImportError(
+                f"Model variant {raw!r} requires `huggingface-hub` to auto-download from {repo_id}. "
+                "Install it with `pip install huggingface-hub` or pass a local .onnx path."
+            ) from exc
+        return hf_hub_download(repo_id=repo_id, filename=MODEL_VARIANTS[key], cache_dir=cache_dir)
+    raise FileNotFoundError(
+        f"HSPE ONNX model not found: {raw!r}. Pass a valid .onnx path or one of: 'offline', 'realtime'."
+    )
+
+# Include FiLM and confidence convolutions, plus 6 centered STFT frames
+# offline or 3 STFT frames and a previous phase frame in causal mode.
+OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 54 + 6
+OFFLINE_WINDOW_FRAMES = 3000
+REALTIME_LEFT_FRAMES = 108 + 3 + 1
+REALTIME_RIGHT_FRAMES = 4
 
 
 @dataclass
@@ -68,14 +98,15 @@ class HSPEPredictor:
 
     def __init__(
         self,
-        model_path: str,
+        model_path: str | os.PathLike = "offline",
         device: str = "cpu",
         threads: Optional[int] = None,
         spin: bool = False,
+        repo_id: str = DEFAULT_HF_REPO,
+        cache_dir: Optional[str] = None,
     ):
-        if not os.path.isfile(model_path):
-            raise FileNotFoundError(f"HSPE ONNX model not found: {model_path!r}")
-        self.model_path = model_path
+        resolved = resolve_model_path(model_path, repo_id=repo_id, cache_dir=cache_dir)
+        self.model_path = resolved
         self.device = str(device).lower()
 
         opts = ort.SessionOptions()
@@ -88,7 +119,7 @@ class HSPEPredictor:
         if "cuda" in self.device and "CUDAExecutionProvider" in ort.get_available_providers():
             providers.insert(0, "CUDAExecutionProvider")
 
-        self.session = ort.InferenceSession(model_path, opts, providers=providers)
+        self.session = ort.InferenceSession(self.model_path, opts, providers=providers)
         meta = self.session.get_modelmeta().custom_metadata_map or {}
         self.hop = int(meta.get("hop_size", HOP))
         self.sample_rate = int(meta.get("sample_rate", SAMPLE_RATE))
@@ -97,6 +128,10 @@ class HSPEPredictor:
         self.causal = meta.get("causal", "False").lower() == "true"
 
     def _run_chunk(self, audio: np.ndarray, fmin: float, fmax: float) -> Tuple[np.ndarray, np.ndarray]:
+        # Offline phase differences need two frames even for sub-hop inputs.
+        frames = max(1, len(audio) // self.hop)
+        if len(audio) < 2 * self.hop:
+            audio = np.pad(audio, (0, 2 * self.hop - len(audio)))
         pitch, conf = self.session.run(
             ["pitch", "confidence"],
             {
@@ -105,8 +140,8 @@ class HSPEPredictor:
                 "fmax": np.asarray(fmax, dtype=np.float32),
             },
         )
-        pitch = np.asarray(pitch[0], dtype=np.float64)
-        conf = np.asarray(conf[0], dtype=np.float64)
+        pitch = np.asarray(pitch[0, :frames], dtype=np.float64)
+        conf = np.asarray(conf[0, :frames], dtype=np.float64)
         n = len(conf)
         if n > 0 and len(audio) >= n * self.hop:
             hops = audio[: n * self.hop].reshape(n, self.hop)
@@ -201,6 +236,26 @@ class HSPEPredictor:
             return f0_i, conf_i
         return np.zeros(n_frames, dtype=np.float32), conf_i
 
+    @classmethod
+    def from_pretrained(
+        cls,
+        variant: str = "offline",
+        repo_id: str = DEFAULT_HF_REPO,
+        device: str = "cpu",
+        threads: Optional[int] = None,
+        spin: bool = False,
+        cache_dir: Optional[str] = None,
+    ) -> "HSPEPredictor":
+        """Load a pretrained HSPE ONNX model ('offline' or 'realtime') from Hugging Face."""
+        return cls(
+            model_path=variant,
+            device=device,
+            threads=threads,
+            spin=spin,
+            repo_id=repo_id,
+            cache_dir=cache_dir,
+        )
+
     def stream(self, fmin: Optional[float] = None, fmax: Optional[float] = None) -> "HSPEStream":
         """Create a stateful streaming pitch tracker (40 ms bounded lookahead in causal mode)."""
         return HSPEStream(self, fmin=fmin, fmax=fmax)
@@ -210,7 +265,7 @@ class HSPEStream:
     """Stateful chunked streaming pitch tracker with exact bounded lookahead.
 
     In causal mode (`tcn_realtime`): lookahead = 40 ms (4 frames @ 10 ms).
-    In offline mode (`tcn_offline`): lookahead = 560 ms (56 frames @ 10 ms).
+    In offline mode (`tcn_offline`): lookahead = 600 ms (60 frames @ 10 ms).
     """
 
     def __init__(

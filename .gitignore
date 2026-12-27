@@ -1,16 +1,20 @@
-# Python & uv
+# Python, packaging & uv
 .venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
+build/
+dist/
 .pytest_cache/
 .ruff_cache/
 
-# Local datasets and training outputs
+# Local datasets, external benchmark checkout, and training outputs
 dataset/
 runs/
+pitch-benchmark/
+onnxruntime_profile__*.json
 
-# Large model weights & audio artifacts
+# Large model weights & audio artifacts (hosted on Hugging Face: IAHispano/HSPE)
 *.onnx
 *.pt
 *.pth
@@ -23,6 +27,25 @@ runs/
 *.tar
 *.tar.gz
 *.zip
+
+# Paper scratch / build artifacts (keep manuscript source, PDF, and vector PDF figures)
+paper/archive/
+paper/selection/
+paper/figures/
+paper/README.md
+paper/manuscript/preview/
+paper/manuscript/page-*.png
+paper/manuscript/*.aux
+paper/manuscript/*.bbl
+paper/manuscript/*.blg
+paper/manuscript/*.log
+paper/manuscript/*.out
+paper/manuscript/*.fdb_latexmk
+paper/manuscript/*.fls
+paper/manuscript/*.synctex.gz
+paper/manuscript/figures/*.png
+paper/manuscript/figures/*.svg
+docs/figures/*.pdf
 
 # Editor & OS
 .DS_Store

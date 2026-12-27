@@ -7,14 +7,15 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 import torch
 
 from hspe import HSPE, HSPEConfig, HSPEFrontend, HSPENet, decode_pitch_hz
-from hspe.data import resample_labels_continuous
+from hspe.data import AudioDataset, CorpusMixSampler, resample_labels_continuous, split_corpora
 from hspe.export_onnx import export_model_to_onnx
 from hspe.features import SAMPLE_RATE
 from hspe.losses import compute_hspe_loss
-from hspe.train import make_preset_config
+from hspe.train import make_preset_config, validation_metrics
 
 
 def test_frontend_gain_invariance_and_phase_coherence():
@@ -71,12 +72,17 @@ def test_forward_loss_and_predictor():
     target[:, 20:25] = float("nan")
     loss, metrics = compute_hspe_loss(z, c, v, target, model.log_pitch_centers)
     assert torch.isfinite(loss)
+    loss.backward()
+    assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
 
     with tempfile.TemporaryDirectory() as td:
         onnx_path = Path(td) / "test.onnx"
         export_model_to_onnx(model, onnx_path, verify=True)
 
         detector = HSPE(str(onnx_path), device="cpu", threads=1)
+        for n in (1, 159, 160, 319):
+            res = detector.detect(np.zeros(n, dtype=np.float32))
+            assert res.confidence.shape == (1,) and res.confidence[0] == 0
         # Silence gating check
         silent = np.zeros(16000, dtype=np.float32)
         f0_s, conf_s = detector.predict(silent, n_frames=100)
@@ -91,10 +97,67 @@ def test_forward_loss_and_predictor():
         assert f0_custom.shape == (50,) and conf_custom.shape == (50,)
 
 
+def test_symmetric_recurrent_context():
+    torch.manual_seed(42)
+    cfg = make_preset_config("tcn_bigru_sym")
+    assert HSPEConfig.from_dict(cfg.to_dict()) == cfg
+    model = HSPENet(cfg).eval()
+    # Old checkpoints have identical parameters but keep their original directionality.
+    legacy = cfg.to_dict()
+    legacy.pop("symmetric_bigru")
+    old = HSPENet(HSPEConfig.from_dict(legacy))
+    assert not old.bigru.symmetric
+    model.load_state_dict(old.state_dict())
+    for frames in (32, 33):
+        x = torch.randn(2, cfg.channels, model.n_pitch, frames)
+        out = model.bigru(x)
+        torch.testing.assert_close(out, model.bigru(x.flip(-1)).flip(-1), atol=1e-5, rtol=1e-5)
+        out.square().mean().backward()
+        for w in model.bigru.gru.parameters():
+            assert w.grad is not None and torch.isfinite(w.grad).all() and w.grad.abs().sum() > 0
+    with tempfile.TemporaryDirectory() as td:
+        export_model_to_onnx(model, Path(td) / "symmetric.onnx", verify=True)
+
+
+def test_validation_metrics():
+    scores = validation_metrics(np.array([1., 0., -1., 1.]), np.array([1, 0, 0, 0]),
+                                np.array([1, 1, 1, 0]))
+    assert scores == {"frames": 4, "pitch_f1_50c": 1 / 3, "voicing_f1": 2 / 3}
+
+
+def test_context_and_sampling():
+    from hspe.predictor import OFFLINE_LEFT_FRAMES, REALTIME_LEFT_FRAMES
+
+    offline = HSPENet(make_preset_config("tcn_offline"))
+    realtime = HSPENet(make_preset_config("tcn_realtime"))
+    assert offline.receptive_field_frames() == (54, 54)
+    assert realtime.receptive_field_frames() == (108, 0)
+    assert OFFLINE_LEFT_FRAMES >= 54 + 6
+    assert REALTIME_LEFT_FRAMES >= 108 + 3 + 1
+    sampler = CorpusMixSampler([4, 5, 6], [1, 1, 1], seed=42, epoch_samples=32)
+    assert len(sampler) == len(list(sampler)) == 32
+
+
+def test_disjoint_audio_splits():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "audio").mkdir()
+        (root / "labels").mkdir()
+        np.savez(root / "labels" / "0000000.npz", hop_size=160)
+        for i in range(31):
+            # Last file duplicates the first under a different clip ID.
+            audio = np.full(320, (i % 30) / 32.0, dtype=np.float32)
+            sf.write(root / "audio" / f"{i:07d}.flac", audio, 16000)
+        ds = AudioDataset(root)
+        parts = split_corpora([(ds, 1.0)], seed=42)
+        ids = [part[0][0].indices for part in parts]
+        assert all(ids) and sorted(sum(ids, [])) == list(range(30))
+        assert len(ds) == 31
+        assert ids == [part[0][0].indices for part in split_corpora([(ds, 1.0)], seed=42)]
+
+
 def test_legacy_unvoiced_labels_not_masked():
     """Verify legacy 16 ms EGG corpora preserve unvoiced (0.0) frames as known."""
-    from hspe.data import AudioDataset
-
     cmu_dir = Path("dataset/train/CMUArctic")
     if not (cmu_dir / "audio").is_dir():
         return
@@ -109,6 +172,10 @@ def test_legacy_unvoiced_labels_not_masked():
 if __name__ == "__main__":
     test_frontend_gain_invariance_and_phase_coherence()
     test_resample_labels_continuous_exact_pitch_shift()
+    test_context_and_sampling()
+    test_symmetric_recurrent_context()
+    test_validation_metrics()
+    test_disjoint_audio_splits()
     test_forward_loss_and_predictor()
     test_legacy_unvoiced_labels_not_masked()
     print("ALL UNIT TESTS PASSED!")
