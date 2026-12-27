@@ -30,19 +30,19 @@ from scipy.optimize import minimize
 from scipy.special import expit
 
 from . import augment
-from .augment import POWER_FLOOR, SALT_BN_RECAL, SALT_CALIB, item_seed
+from .augment import POWER_FLOOR, SALT_BN_RECAL, SALT_CALIB, item_seed, load_pools
 from .data import (
     any_voiced,
     build_loader,
     collate_fn,
     load_corpora,
+    load_fixed_splits,
     split_corpora,
     resample_labels_continuous,
 )
 from .features import C1_HZ, DEFAULT_HOP_SIZE, SAMPLE_RATE
-from .losses import cents_error, compute_hspe_loss, frame_masks
+from .losses import cents_error, compute_hspe_loss, distill_loss, frame_masks, load_source
 from .model import HSPEConfig, HSPENet, decode_pitch_hz
-from .pools import load_pools
 
 CALIB_GRID_POINTS = 401
 CALIB_MIN_FRAMES = 10000
@@ -143,8 +143,8 @@ def make_preset_config(preset: str) -> HSPEConfig:
             use_bigru=False,
             use_rich_conf=True,
         )
-    if preset == "tcn_realtime_v2":
-        # Ultra-fast causal streaming flagship (>195x RT 1-core CPU, faster than SwiftF0):
+    if preset in ("tcn_fast", "tcn_realtime_v2"):
+        # Ultra-fast causal streaming flagship (270.6x RT 1-core CPU, 0.97 MB ONNX):
         # Single 60 ms hop-aligned STFT + rotated phase/IFD (30 ms STFT lookahead),
         # B=24 log-freq grid (147 pitch bins), C=16 AVX2 NCHWc-fused causal TCN (4 blocks,
         # +10 ms future tap on blk 0 -> 40 ms total lookahead), + causal 64-hidden GRU
@@ -460,12 +460,11 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Continue from the last completed epoch")
     parser.add_argument("--pause-after", type=int, help="Stop at this completed epoch without changing the LR schedule")
     parser.add_argument("--dry-run", action="store_true", help="Run two optimizer steps without saving weights")
-    v2 = parser.add_argument_group("HSPE v2 experiments")
-    v2.add_argument("--init-weights", type=Path, help="Warm-start from an uncalibrated raw checkpoint")
-    v2.add_argument("--clean-teacher", type=Path, help="Frozen HSPE weights for paired clean-view distillation")
-    v2.add_argument("--teacher-weight", type=float, help="Distillation weight (default 0.2 with a teacher)")
-    v2.add_argument("--interval-weight", type=float, default=0.0, help="Signed interval loss weight")
-    v2.add_argument("--draw-seed", type=int, help="Change training examples and degradations while keeping splits fixed")
+    distill_grp = parser.add_argument_group("Warm-start & clean-teacher distillation")
+    distill_grp.add_argument("--init-weights", type=Path, help="Warm-start from an uncalibrated raw checkpoint")
+    distill_grp.add_argument("--clean-teacher", type=Path, help="Frozen HSPE weights for paired clean-view distillation")
+    distill_grp.add_argument("--teacher-weight", type=float, help="Distillation weight (default 0.2 with a teacher)")
+    distill_grp.add_argument("--draw-seed", type=int, help="Change training examples and degradations while keeping splits fixed")
     parser.add_argument("--split-file", type=Path, default=None, help="Load pre-audited fixed train/calibration/validation split JSON")
     parser.add_argument("--eval-seed", type=int, default=None, help="Fixed seed for calibration/validation rendering (validation uses eval_seed + 1)")
     parser.add_argument("--cold-start-prob", type=float, default=0.0, help="Probability of slicing off left margin so causal models train on true t=0 utterance starts")
@@ -479,8 +478,6 @@ def main():
         args.teacher_weight = 0.2
     if args.teacher_weight is not None and not 0 < args.teacher_weight < math.inf:
         parser.error("--teacher-weight must be finite and positive")
-    if not 0 <= args.interval_weight < math.inf:
-        parser.error("--interval-weight must be finite and nonnegative")
 
     if torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -510,8 +507,6 @@ def main():
     )
 
     if args.split_file is not None:
-        from .splits import load_fixed_splits
-
         if args.validation_corpora and args.validation_corpora != args.corpora:
             parser.error("--split-file cannot be combined with a different --validation-corpora")
         corpora, calibration, validation = load_fixed_splits(
@@ -574,10 +569,8 @@ def main():
     splits = {name: {ds.name: ds.indices for ds, _ in part}
               for name, part in zip(("train", "calibration", "validation"), (corpora, calibration, validation))}
     teacher = None
-    experiment = bool(args.init_weights or args.clean_teacher or args.interval_weight)
+    experiment = bool(args.init_weights or args.clean_teacher)
     if experiment:
-        from .v2 import distill_loss, interval_loss, load_source
-
         if args.init_weights:
             initial, args.init_sha256 = load_source(args.init_weights, splits, cfg, teacher=False)
             model.load_state_dict(initial.state_dict())
@@ -594,7 +587,7 @@ def main():
     if not args.cold_start_prob:
         omit.add("cold_start_prob")
     if not experiment:
-        omit.update(("init_weights", "clean_teacher", "teacher_weight", "interval_weight"))
+        omit.update(("init_weights", "clean_teacher", "teacher_weight"))
     calib_eval_seed = args.seed if args.eval_seed is None else args.eval_seed
     val_eval_seed = calib_eval_seed + 1
     train_config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k not in omit}
@@ -678,19 +671,14 @@ def main():
                         voicing_weight=args.voicing_weight,
                         bpo=cfg.bpo,
                     )
-                if experiment:
-                    if teacher is not None:
-                        distill, stats = distill_loss(
-                            plogits, vlogits, clean_pitch, clean_voice, pitch_tgt,
-                            log_centers, teacher.cfg.decode_window,
-                            teacher_log_centers=teacher.log_pitch_centers,
-                        )
-                        loss = loss + args.teacher_weight * distill
-                        m.update({key: float(value) for key, value in stats.items()})
-                    if args.interval_weight:
-                        interval = interval_loss(plogits, pitch_tgt, cfg.bpo)
-                        loss = loss + args.interval_weight * interval
-                        m["interval_nll"] = float(interval.detach())
+                if teacher is not None:
+                    distill, stats = distill_loss(
+                        plogits, vlogits, clean_pitch, clean_voice, pitch_tgt,
+                        log_centers, teacher.cfg.decode_window,
+                        teacher_log_centers=teacher.log_pitch_centers,
+                    )
+                    loss = loss + args.teacher_weight * distill
+                    m.update({key: float(value) for key, value in stats.items()})
                     m["supervised_loss"] = m["loss"]
                     m["loss"] = float(loss.detach())
                 if not math.isfinite(m["loss"]):

@@ -23,13 +23,13 @@
       "tone_440_median_conf": 0.9962
     }
   },
-  "realtime": {
+  "fast": {
     "source_run": "final_realtime_v2",
     "preset": "tcn_realtime_v2",
-    "onnx_file": "hspe_realtime.onnx",
+    "onnx_file": "hspe_fast.onnx",
     "onnx_bytes": 967943,
     "onnx_sha256": "a0866aeb352bee3cef26eb2de7935e1d9b6cfe4182fc91bc9d8d6eabe004f80d",
-    "weights_file": "hspe_realtime.pt",
+    "weights_file": "hspe_fast.pt",
     "weights_sha256": "9475f2e60e27715bc3a042bd3e0a101294b20a1ae366166a97d6d512577d7895",
     "params": 122787,
     "runtime_check": {

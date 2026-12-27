@@ -83,10 +83,10 @@ def main() -> None:
         if base_rep.exists():
             base_rep.rename(cells_dir / "BASELINES.md")
 
-    # Add HSPE (offline winner) and optional HSPE-Realtime
+    # Add HSPE (offline winner) and optional HSPE-Fast
     copy_and_relabel_hspe(args.offline_dir / "bench_cells", cells_dir, "HSPE")
     if args.realtime_dir is not None and (args.realtime_dir / "bench_cells" / "run.json").is_file():
-        copy_and_relabel_hspe(args.realtime_dir / "bench_cells", cells_dir, "HSPE-Realtime")
+        copy_and_relabel_hspe(args.realtime_dir / "bench_cells", cells_dir, "HSPE-Fast")
 
     env = {
         **os.environ,

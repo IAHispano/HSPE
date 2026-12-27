@@ -1,14 +1,18 @@
-"""Multi-objective pitch, micro-cents, velocity, and calibrated correctness losses."""
+"""Multi-objective pitch, micro-cents, velocity, correctness, and distillation losses."""
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import math
+from pathlib import Path
 from typing import Dict, Tuple
 
 import torch
 import torch.nn.functional as F
 
-from .model import decode_pitch_hz
+from .model import HSPEConfig, HSPENet, decode_pitch_hz
 
 LOG_FLOOR_HZ = 1e-6
 
@@ -169,3 +173,97 @@ def compute_hspe_loss(
             metrics["corr_acc"] = float(((c_log[known] > 0) == (ctarget[known] >= 0.5)).float().mean())
     metrics["loss"] = float(loss.detach())
     return loss, metrics
+
+
+def masked_mean(values: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Mean over masked positions, returning a differentiable zero when empty."""
+    return values.masked_fill(~mask, 0.0).sum() / mask.sum().clamp_min(1)
+
+
+def load_source(path: Path, splits: dict, cfg: HSPEConfig, *, teacher: bool):
+    """Load a frozen teacher or warm-start checkpoint verified against the same held-out splits."""
+    run = path.parent.parent if path.parent.name == "epochs" else path.parent
+    if json.loads((run / "splits.json").read_text()) != splits:
+        raise ValueError(f"{path}: source and student dataset splits differ")
+    data = path.read_bytes()
+    source = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    if "config" not in source:
+        raise ValueError(f"{path}: expected a raw validation checkpoint or final weights")
+    source_cfg = HSPEConfig.from_dict(source["config"])
+    if teacher:
+        # Trunk and log-frequency density (bpo) may differ (e.g. offline B=36 teacher -> fast B=24 student).
+        for key in ("sample_rate", "hop_size", "fmin", "fmax_pitch"):
+            if getattr(source_cfg, key) != getattr(cfg, key):
+                raise ValueError(f"{path}: incompatible teacher {key}")
+    elif source_cfg != cfg or "calibration" in source:
+        raise ValueError(f"{path}: initialize from raw weights of the same preset")
+    with torch.random.fork_rng(devices=[]):
+        net = HSPENet(source_cfg)
+    net.load_state_dict(source["state_dict"])
+    return net.eval().requires_grad_(False), hashlib.sha256(data).hexdigest()
+
+
+def _project_teacher_probs(
+    teacher_probs: torch.Tensor,
+    teacher_log_centers: torch.Tensor,
+    student_log_centers: torch.Tensor,
+) -> torch.Tensor:
+    """Mass-preserving linear projection of teacher pitch distribution onto student log-Hz bins."""
+    t_lc = teacher_log_centers.to(device=teacher_probs.device, dtype=torch.float32)
+    s_lc = student_log_centers.to(device=teacher_probs.device, dtype=torch.float32)
+    n_s = s_lc.numel()
+    idx = (torch.searchsorted(s_lc, t_lc.contiguous(), right=True) - 1).clamp(0, n_s - 2)
+    lo = s_lc[idx]
+    hi = s_lc[idx + 1]
+    frac = ((t_lc - lo) / (hi - lo)).clamp(0.0, 1.0)
+    proj = torch.zeros(t_lc.numel(), n_s, device=teacher_probs.device, dtype=torch.float32)
+    rows = torch.arange(t_lc.numel(), device=teacher_probs.device)
+    proj[rows, idx] = 1.0 - frac
+    proj[rows, idx + 1] = frac
+    mapped = torch.matmul(teacher_probs, proj).clamp_min(1e-12)
+    return mapped / mapped.sum(dim=-1, keepdim=True)
+
+
+def distill_loss(
+    student_pitch: torch.Tensor,
+    student_voice: torch.Tensor,
+    teacher_pitch: torch.Tensor,
+    teacher_voice: torch.Tensor,
+    target: torch.Tensor,
+    log_centers: torch.Tensor,
+    decode_window: int = 1,
+    teacher_log_centers: torch.Tensor | None = None,
+):
+    """Cross-resolution clean-view teacher distillation verified against ground-truth labels."""
+    t_lc = log_centers if teacher_log_centers is None else teacher_log_centers
+    with torch.no_grad():
+        known, voiced = frame_masks(target)
+        teacher_pitch = teacher_pitch.detach().float()
+        clean_hz, _ = decode_pitch_hz(teacher_pitch, t_lc, decode_window)
+        pitch_ok = voiced & (cents_error(clean_hz, target) <= 50)
+        teacher_voice = teacher_voice.detach().float()
+        voice_ok = known & ((teacher_voice >= 0) == voiced)
+        if teacher_pitch.shape[-1] == student_pitch.shape[-1]:
+            clean_logp = teacher_pitch.log_softmax(-1)
+        else:
+            clean_p = _project_teacher_probs(teacher_pitch.softmax(-1), t_lc, log_centers)
+            clean_logp = clean_p.log()
+        voice_prob = teacher_voice.sigmoid()
+
+    kl = F.kl_div(
+        student_pitch.float().log_softmax(-1),
+        clean_logp,
+        reduction="none",
+        log_target=True,
+    ).sum(-1)
+    voice_bce = F.binary_cross_entropy_with_logits(
+        student_voice.float(), voice_prob, reduction="none"
+    )
+    pitch_loss = masked_mean(kl, pitch_ok)
+    voice_loss = masked_mean(voice_bce, voice_ok)
+    return pitch_loss + 0.25 * voice_loss, {
+        "teacher_kl": pitch_loss.detach(),
+        "teacher_voice_bce": voice_loss.detach(),
+        "teacher_pitch_coverage": pitch_ok.sum() / voiced.sum().clamp_min(1),
+        "teacher_voice_coverage": voice_ok.sum() / known.sum().clamp_min(1),
+    }

@@ -28,25 +28,6 @@ onnxruntime_profile__*.json
 *.tar.gz
 *.zip
 
-# Paper scratch / build artifacts (keep manuscript source, PDF, and vector PDF figures)
-paper/archive/
-paper/selection/
-paper/figures/
-paper/README.md
-paper/manuscript/preview/
-paper/manuscript/page-*.png
-paper/manuscript/*.aux
-paper/manuscript/*.bbl
-paper/manuscript/*.blg
-paper/manuscript/*.log
-paper/manuscript/*.out
-paper/manuscript/*.fdb_latexmk
-paper/manuscript/*.fls
-paper/manuscript/*.synctex.gz
-paper/manuscript/figures/*.png
-paper/manuscript/figures/*.svg
-docs/figures/*.pdf
-
 # Editor & OS
 .DS_Store
 *.swp

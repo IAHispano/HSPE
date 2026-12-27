@@ -630,7 +630,7 @@ def build_diagram(out_dirs: list[Path]) -> None:
             ("123k · 271× RT", TEAL_DARK, 8.9, "700"),
         ],
         fill_grad="grad-teal", border=TEAL_BORDER,
-        chip=("Live", TEAL_SOFT, TEAL_DARK),
+        chip=("Fast", TEAL_SOFT, TEAL_DARK),
         title_size=10.2,
     )
 
@@ -685,7 +685,7 @@ def build_diagram(out_dirs: list[Path]) -> None:
         f'font-size="8.6" font-weight="600" fill="{TEXT_MUTED}">Self-contained ONNX · Zero PyTorch</text>',
     )
     cv.pill_badge(
-        ocx, oy + 49.0, "4.49 MB Offline  ·  0.97 MB Live",
+        ocx, oy + 49.0, "4.49 MB Offline  ·  0.97 MB Fast",
         bg=NAVY, fg=WHITE, font_size=8.4, height=19.0, anchor="middle", layer="cards",
     )
 
@@ -773,4 +773,4 @@ def build_diagram(out_dirs: list[Path]) -> None:
 
 
 if __name__ == "__main__":
-    build_diagram([Path("paper/manuscript/figures"), Path("docs/figures"), Path("paper/figures")])
+    build_diagram([Path("paper/manuscript/figures"), Path("paper/figures")])

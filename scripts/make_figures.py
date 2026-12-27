@@ -112,10 +112,10 @@ def plot_pareto(full_summary: dict, out_dirs: list[Path]) -> None:
                 fontweight="bold",
                 color="#1d4ed8",
             )
-        elif name == "HSPE-Realtime":
-            ax.scatter([x], [y], s=115, color="#059669", marker="D", zorder=6, label="HSPE-Realtime (Causal, local 1-core)")
+        elif name in ("HSPE-Fast", "HSPE-Realtime"):
+            ax.scatter([x], [y], s=115, color="#059669", marker="D", zorder=6, label="HSPE-Fast (Causal, local 1-core)")
             ax.annotate(
-                f"HSPE-Realtime ({y:.3f}, {x:.0f}×)",
+                f"HSPE-Fast ({y:.3f}, {x:.0f}×)",
                 (x, y),
                 xytext=(8, 8),
                 ha="left",
@@ -226,11 +226,11 @@ def plot_paired_study(decision: dict, out_dirs: list[Path]) -> None:
 
 def plot_conditions(full_summary: dict, out_dirs: list[Path]) -> None:
     conds = ["clean", "level", "mic", "room", "room+mic", "scene", "scene+mic", "scene+room", "scene+room+mic"]
-    preferred = ["HSPE", "HSPE-Realtime", "AstraF0", "SwiftF0", "RMVPE", "FCPE", "PESTO", "Praat", "Harvest"]
+    preferred = ["HSPE", "HSPE-Fast", "AstraF0", "SwiftF0", "RMVPE", "FCPE", "PESTO", "Praat", "Harvest"]
     trackers = [t for t in preferred if t in full_summary["by_condition"]]
     colors = {
         "HSPE": "#2563eb",
-        "HSPE-Realtime": "#059669",
+        "HSPE-Fast": "#059669",
         "AstraF0": "#0284c7",
         "SwiftF0": "#f59e0b",
         "RMVPE": "#dc2626",
@@ -241,7 +241,7 @@ def plot_conditions(full_summary: dict, out_dirs: list[Path]) -> None:
     }
     markers = {
         "HSPE": "o",
-        "HSPE-Realtime": "D",
+        "HSPE-Fast": "D",
         "AstraF0": "p",
         "SwiftF0": "s",
         "RMVPE": "^",
@@ -269,14 +269,14 @@ def plot_conditions(full_summary: dict, out_dirs: list[Path]) -> None:
 
 def plot_mir1k(mir1k: dict, out_dirs: list[Path]) -> None:
     conds = mir1k["conditions"]
-    preferred = ["HSPE", "HSPE-Realtime", "AstraF0", "SwiftF0", "FCPE", "RMVPE", "PESTO", "Harvest", "Praat"]
+    preferred = ["HSPE", "HSPE-Fast", "AstraF0", "SwiftF0", "FCPE", "RMVPE", "PESTO", "Harvest", "Praat"]
     avail = {r["model"]: r["mean_pitch_f1_50c"] for r in mir1k["macro"]}
     models = sorted([m for m in preferred if m in avail], key=lambda m: -avail[m])
     lookup = {(r["model"], r["condition"]): r for r in mir1k["by_condition"]}
 
     color_map = {
         "HSPE": "#1B4F72",
-        "HSPE-Realtime": "#0E8A7D",
+        "HSPE-Fast": "#0E8A7D",
         "AstraF0": "#0284C7",
         "SwiftF0": "#D95F02",
         "RMVPE": "#DC2626",
@@ -383,9 +383,9 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
             if name == "HSPE":
                 ax1.scatter([x], [y], s=185, color=C_NAVY, marker="*", edgecolors="white", linewidths=0.7, zorder=8, label="HSPE (Offline, 1-core)")
                 ax1.annotate(f"HSPE ({y:.3f}, {x:.0f}×)", (x, y), xytext=(-26, 10), textcoords="offset points", fontsize=7.9, fontweight="bold", color=C_NAVY)
-            elif name == "HSPE-Realtime":
-                ax1.scatter([x], [y], s=78, color=C_TEAL, marker="D", edgecolors="white", linewidths=0.7, zorder=8, label="HSPE-Realtime (Causal)")
-                ax1.annotate(f"HSPE-RT ({y:.3f}, {x:.0f}×)", (x, y), xytext=(8, 7), ha="left", textcoords="offset points", fontsize=7.5, fontweight="bold", color=C_TEAL_DK)
+            elif name in ("HSPE-Fast", "HSPE-Realtime"):
+                ax1.scatter([x], [y], s=78, color=C_TEAL, marker="D", edgecolors="white", linewidths=0.7, zorder=8, label="HSPE-Fast (Causal)")
+                ax1.annotate(f"HSPE-Fast ({y:.3f}, {x:.0f}×)", (x, y), xytext=(8, 7), ha="left", textcoords="offset points", fontsize=7.5, fontweight="bold", color=C_TEAL_DK)
             else:
                 ax1.scatter([x], [y], s=44, color=C_SLATE, edgecolors="white", linewidths=0.5, zorder=5)
                 dx, dy = 5, 2
@@ -422,11 +422,11 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
         # --- Panel (b): 2^3 Acoustic Degradation Matrix ---
         conds = ["clean", "level", "mic", "room", "room+mic", "scene", "scene+mic", "scene+room", "scene+room+mic"]
         short_lbls = ["clean", "level", "mic", "room", "r+m", "scene", "s+m", "s+r", "s+r+m"]
-        preferred = ["HSPE", "HSPE-Realtime", "AstraF0", "SwiftF0", "RMVPE", "FCPE", "PESTO", "Praat", "Harvest"]
+        preferred = ["HSPE", "HSPE-Fast", "AstraF0", "SwiftF0", "RMVPE", "FCPE", "PESTO", "Praat", "Harvest"]
         trackers = [t for t in preferred if t in full_summary["by_condition"]]
         colors = {
             "HSPE": C_NAVY,
-            "HSPE-Realtime": C_TEAL,
+            "HSPE-Fast": C_TEAL,
             "AstraF0": "#0284C7",
             "SwiftF0": C_CORAL,
             "RMVPE": "#DC2626",
@@ -435,7 +435,7 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
             "Praat": C_SLATE,
             "Harvest": C_SLATE_LT,
         }
-        markers = {"HSPE": "o", "HSPE-Realtime": "D", "AstraF0": "p", "SwiftF0": "s", "RMVPE": "^", "FCPE": "v", "PESTO": "P", "Praat": "x", "Harvest": "+"}
+        markers = {"HSPE": "o", "HSPE-Fast": "D", "AstraF0": "p", "SwiftF0": "s", "RMVPE": "^", "FCPE": "v", "PESTO": "P", "Praat": "x", "Harvest": "+"}
         x = np.arange(len(conds))
         for t in trackers:
             vals = [full_summary["by_condition"][t].get(c, np.nan) for c in conds]
@@ -485,7 +485,7 @@ def main() -> None:
     parser.add_argument("--decision", type=Path, default=Path("runs/finals/decision.json"))
     parser.add_argument("--full-bench", type=Path, default=Path("runs/full_benchmark/full_summary.json"))
     parser.add_argument("--mir1k", type=Path, default=Path("runs/independent_eval/mir1k/mir1k_results.json"))
-    parser.add_argument("--out", nargs="+", type=Path, default=[Path("docs/figures"), Path("paper/figures")])
+    parser.add_argument("--out", nargs="+", type=Path, default=[Path("paper/figures"), Path("paper/manuscript/figures")])
     args = parser.parse_args()
 
     setup_style()

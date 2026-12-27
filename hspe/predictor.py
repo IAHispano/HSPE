@@ -23,11 +23,15 @@ SILENCE_PEAK = 1e-3
 DEFAULT_HF_REPO = "IAHispano/HSPE"
 MODEL_VARIANTS = {
     "offline": "hspe_offline.onnx",
-    "realtime": "hspe_realtime.onnx",
+    "fast": "hspe_fast.onnx",
     "hspe_offline": "hspe_offline.onnx",
-    "hspe_realtime": "hspe_realtime.onnx",
+    "hspe_fast": "hspe_fast.onnx",
     "hspe_offline.onnx": "hspe_offline.onnx",
-    "hspe_realtime.onnx": "hspe_realtime.onnx",
+    "hspe_fast.onnx": "hspe_fast.onnx",
+    # Backwards-compatible aliases
+    "realtime": "hspe_fast.onnx",
+    "hspe_realtime": "hspe_fast.onnx",
+    "hspe_realtime.onnx": "hspe_fast.onnx",
 }
 
 
@@ -51,7 +55,7 @@ def resolve_model_path(
             ) from exc
         return hf_hub_download(repo_id=repo_id, filename=MODEL_VARIANTS[key], cache_dir=cache_dir)
     raise FileNotFoundError(
-        f"HSPE ONNX model not found: {raw!r}. Pass a valid .onnx path or one of: 'offline', 'realtime'."
+        f"HSPE ONNX model not found: {raw!r}. Pass a valid .onnx path or one of: 'offline', 'fast'."
     )
 
 # Include FiLM and confidence convolutions, plus 6 centered STFT frames
@@ -246,7 +250,7 @@ class HSPEPredictor:
         spin: bool = False,
         cache_dir: Optional[str] = None,
     ) -> "HSPEPredictor":
-        """Load a pretrained HSPE ONNX model ('offline' or 'realtime') from Hugging Face."""
+        """Load a pretrained HSPE ONNX model ('offline' or 'fast') from Hugging Face."""
         return cls(
             model_path=variant,
             device=device,

@@ -144,7 +144,7 @@ Trackers use the search range to restrict pitch candidates where supported. Othe
 | Tracker | Pitch F1@50c ↑ [95% CI] | Voicing F1 ↑ | Beats ↑ | Loses to ↓ | Undetermined |
 |---|---:|---:|---:|---:|---:|
 | HSPE | **0.826** [0.812, 0.838] | **0.868** | **11** | **0** | 0 |
-| HSPE-Realtime | 0.810 [0.797, 0.822] | 0.857 | 10 | 1 | 0 |
+| HSPE-Fast | 0.810 [0.797, 0.822] | 0.857 | 10 | 1 | 0 |
 | AstraF0 | 0.785 [0.768, 0.801] | 0.841 | 7 | 2 | 2 |
 | SwiftF0 | 0.781 [0.768, 0.795] | 0.844 | 7 | 2 | 2 |
 | RMVPE | 0.768 [0.752, 0.783] | 0.837 | 7 | 2 | 2 |
@@ -165,7 +165,7 @@ Brackets show 95% confidence intervals. Beats and loses to count statistically s
 | Tracker | APLAWD ↑ | AVID ↑ | Bach10Synth ↑ | FDA ↑ | KEELE ↑ | OSFGlottis ↑ | SVD ↑ | SpeechSynth ↑ | URMP ↑ | Vocadito ↑ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | HSPE | **0.800** | 0.752 | **0.924** | **0.768** | 0.790 | **0.763** | **0.800** | **0.870** | **0.893** | **0.898** |
-| HSPE-Realtime | 0.775 | 0.762 | 0.915 | 0.746 | **0.805** | 0.736 | 0.781 | 0.849 | 0.865 | 0.866 |
+| HSPE-Fast | 0.775 | 0.762 | 0.915 | 0.746 | **0.805** | 0.736 | 0.781 | 0.849 | 0.865 | 0.866 |
 | AstraF0 | 0.777 | **0.792** | 0.835 | 0.760 | 0.801 | 0.736 | 0.777 | 0.855 | 0.646 | 0.867 |
 | SwiftF0 | 0.732 | 0.739 | 0.905 | 0.707 | 0.769 | 0.703 | 0.761 | 0.809 | 0.838 | 0.847 |
 | RMVPE | 0.727 | 0.759 | 0.841 | 0.719 | 0.772 | 0.714 | 0.755 | 0.842 | 0.689 | 0.862 |
@@ -184,7 +184,7 @@ Pitch F1 averaged over the 8 scored conditions within each corpus, using the sam
 | Tracker | Clean ↑ | level ↑ | scene ↑ | room ↑ | mic ↑ | scene+room ↑ | scene+mic ↑ | room+mic ↑ | scene+room+mic ↑ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | HSPE | 0.945 | 0.949 | **0.785** | **0.869** | 0.950 | **0.704** | **0.783** | **0.870** | **0.698** |
-| HSPE-Realtime | 0.947 | 0.951 | 0.764 | 0.857 | 0.951 | 0.676 | 0.760 | 0.856 | 0.666 |
+| HSPE-Fast | 0.947 | 0.951 | 0.764 | 0.857 | 0.951 | 0.676 | 0.760 | 0.856 | 0.666 |
 | AstraF0 | 0.944 | 0.944 | 0.772 | 0.791 | 0.940 | 0.651 | 0.754 | 0.796 | 0.629 |
 | SwiftF0 | **0.949** | **0.956** | 0.754 | 0.784 | **0.956** | 0.636 | 0.751 | 0.783 | 0.628 |
 | RMVPE | 0.943 | 0.945 | 0.749 | 0.786 | 0.944 | 0.604 | 0.740 | 0.785 | 0.591 |
@@ -203,7 +203,7 @@ Pitch F1 averaged equally over the corpora. Clean (`identity`) is the unmodified
 | Tracker | scene | room | mic | scene x room | scene x mic | room x mic | scene x room x mic |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | HSPE | -0.167 | -0.081 | -0.001 | -0.003 | -0.004 | -0.002 | -0.003 |
-| HSPE-Realtime | -0.187 | -0.093 | -0.004 | 0.003 | -0.007 | -0.003 | -0.006 |
+| HSPE-Fast | -0.187 | -0.093 | -0.004 | 0.003 | -0.007 | -0.003 | -0.006 |
 | AstraF0 | -0.166 | -0.136 | -0.010 | 0.025 | -0.021 | 0.003 | -0.013 |
 | SwiftF0 | -0.178 | -0.147 | -0.003 | 0.052 | -0.005 | -0.003 | -0.006 |
 | RMVPE | -0.194 | -0.153 | -0.006 | 0.012 | -0.010 | -0.003 | -0.003 |
@@ -222,7 +222,7 @@ The scene, room and mic columns show the change in pitch F1 when that factor is 
 | Tracker | <10c ↑ | <25c ↑ | <50c ↑ | <200c ↑ | Octave up ↓ | Octave down ↓ |
 |---|---:|---:|---:|---:|---:|---:|
 | HSPE | **75.5** | **88.8** | **93.8** | **97.5** | **0.20** | **0.11** |
-| HSPE-Realtime | 71.5 | 87.2 | 92.8 | 96.7 | 0.25 | 0.23 |
+| HSPE-Fast | 71.5 | 87.2 | 92.8 | 96.7 | 0.25 | 0.23 |
 | AstraF0 | 69.8 | 85.1 | 91.7 | 96.1 | 0.26 | 0.16 |
 | SwiftF0 | 67.7 | 84.8 | 91.4 | 95.6 | 0.34 | 0.42 |
 | RMVPE | 68.5 | 83.3 | 89.8 | 94.6 | 0.76 | 0.52 |
@@ -255,7 +255,7 @@ Frame alignment and runtime do not contribute to the overall score.
 | FCPE | 1.34 |
 | PESTO | 2.34 |
 | HSPE | 2.43 |
-| HSPE-Realtime | 10.23 |
+| HSPE-Fast | 10.23 |
 
 Largest absolute time offset measured across chirp bands. A larger offset (for example, above 2 ms) can indicate an algorithm error or a model that learned to place pitch estimates too early or too late from misaligned training labels.
 
@@ -266,7 +266,7 @@ Largest absolute time offset measured across chirp bands. A larger offset (for e
 | SHS | **860.8** ± 26.6 |
 | Praat | 452.0 ± 1.8 |
 | AstraF0 | 320.0 ± 1.9 |
-| HSPE-Realtime | 270.6 ± 2.2 |
+| HSPE-Fast | 270.6 ± 2.2 |
 | SwiftF0 | 151.7 ± 0.4 |
 | DIO | 121.0 ± 4.9 |
 | HSPE | 65.7 ± 0.5 |

@@ -14,8 +14,9 @@ import torch
 
 from hspe import HSPE, HSPENet
 from hspe.cli import main as cli_main
+from hspe.data import load_fixed_splits
 from hspe.export_onnx import export_model_to_onnx
-from hspe.splits import load_fixed_splits
+from hspe.losses import distill_loss
 from hspe.train import make_preset_config
 
 
@@ -30,8 +31,8 @@ class ReleaseInterfaceTests(unittest.TestCase):
         cls.offline_onnx = cls.root / "offline.onnx"
         export_model_to_onnx(offline_model, cls.offline_onnx, verify=True)
 
-        realtime_model = HSPENet(make_preset_config("tcn_realtime")).eval()
-        cls.realtime_onnx = cls.root / "realtime.onnx"
+        realtime_model = HSPENet(make_preset_config("tcn_fast")).eval()
+        cls.realtime_onnx = cls.root / "fast.onnx"
         export_model_to_onnx(realtime_model, cls.realtime_onnx, verify=True)
 
     @classmethod
@@ -107,6 +108,24 @@ class ReleaseInterfaceTests(unittest.TestCase):
             bad_path.write_text(json.dumps(bad))
             with self.assertRaisesRegex(ValueError, "leaks clip IDs"):
                 load_fixed_splits("dataset/train", bad_path, preset="full")
+
+    def test_cross_resolution_distillation(self):
+        teacher = HSPENet(make_preset_config("tcn_bigru")).eval()
+        student = HSPENet(make_preset_config("tcn_fast")).train()
+        x = torch.randn(1, 8000) * 0.1
+        with torch.no_grad():
+            tp, _, tv = teacher(x)
+        sp, _, sv = student(x)
+        target = torch.full((1, sp.shape[1]), 220.0)
+        target[:, :5] = 0.0
+        target[:, 5:7] = float("nan")
+        loss, stats = distill_loss(
+            sp, sv, tp, tv, target, student.log_pitch_centers,
+            teacher.cfg.decode_window, teacher_log_centers=teacher.log_pitch_centers,
+        )
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        self.assertIn("teacher_kl", stats)
 
 
 if __name__ == "__main__":

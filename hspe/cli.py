@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--model",
         type=str,
         default="offline",
-        help="Pretrained variant ('offline' or 'realtime', auto-downloaded from Hugging Face) or path to a local .onnx model (default: offline)",
+        help="Pretrained variant ('offline' or 'fast', auto-downloaded from Hugging Face) or path to a local .onnx model (default: offline)",
     )
     parser.add_argument(
         "--out",

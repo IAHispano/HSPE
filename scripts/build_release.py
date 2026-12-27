@@ -76,7 +76,7 @@ def main() -> None:
     parser.add_argument("--realtime-dir", type=Path, default=Path("runs/final_realtime_clean"))
     parser.add_argument("--full-bench", type=Path, default=Path("runs/full_benchmark"))
     parser.add_argument("--mir1k", type=Path, default=Path("runs/independent_eval/mir1k"))
-    parser.add_argument("--out", type=Path, default=Path("release"))
+    parser.add_argument("--out", type=Path, default=Path("paper/release"))
     args = parser.parse_args()
 
     out = args.out.resolve()
@@ -131,19 +131,19 @@ def main() -> None:
     rt_onnx_src = args.realtime_dir / "model.onnx"
     rt_pt_src = args.realtime_dir / "weights.pt"
     if rt_onnx_src.is_file() and rt_pt_src.is_file():
-        rt_onnx = copy_file(rt_onnx_src, "hspe_realtime.onnx")
-        copy_file(rt_pt_src, "hspe_realtime.pt")
+        rt_onnx = copy_file(rt_onnx_src, "hspe_fast.onnx")
+        copy_file(rt_pt_src, "hspe_fast.pt")
         rt_check = verify_onnx_runtime(rt_onnx, expect_causal=True)
         rt_exp = json.loads((args.realtime_dir / "export.json").read_text()) if (args.realtime_dir / "export.json").is_file() else {}
         rt_cfg = json.loads((args.realtime_dir / "config.json").read_text()) if (args.realtime_dir / "config.json").is_file() else {}
-        manifest["realtime"] = {
+        manifest["fast"] = {
             "source_run": args.realtime_dir.name,
             "preset": rt_cfg.get("preset", "tcn_realtime_v2" if rt_cfg.get("use_bigru") else "tcn_realtime"),
-            "onnx_file": "hspe_realtime.onnx",
+            "onnx_file": "hspe_fast.onnx",
             "onnx_bytes": rt_onnx.stat().st_size,
             "onnx_sha256": sha256_file(rt_onnx),
-            "weights_file": "hspe_realtime.pt",
-            "weights_sha256": sha256_file(out / "hspe_realtime.pt"),
+            "weights_file": "hspe_fast.pt",
+            "weights_sha256": sha256_file(out / "hspe_fast.pt"),
             "params": rt_exp.get("params"),
             "runtime_check": rt_check,
         }

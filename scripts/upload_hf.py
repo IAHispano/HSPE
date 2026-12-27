@@ -49,7 +49,7 @@ def build_hf_readme(model_card_path: Path, has_mir1k: bool, has_paper: bool) -> 
         "```\n\n"
         "```python\n"
         "from hspe import HSPE\n\n"
-        'detector = HSPE.from_pretrained("offline", device="cpu")   # or "realtime" (270.6x RT, 40 ms)\n'
+        'detector = HSPE.from_pretrained("offline", device="cpu")   # or "fast" (270.6x RT, 40 ms)\n'
         "res = detector.detect(audio_16k, sample_rate=16000, fmin=50.0, fmax=2000.0)\n"
         "voiced_f0 = res.voiced_pitch(0.5)\n"
         "```\n\n"
@@ -70,12 +70,12 @@ def build_hf_readme(model_card_path: Path, has_mir1k: bool, has_paper: bool) -> 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-id", default="IAHispano/HSPE")
-    parser.add_argument("--release-dir", type=Path, default=Path("release"))
-    parser.add_argument("--figures-dir", type=Path, default=Path("docs/figures"))
-    parser.add_argument("--model-card", type=Path, default=Path("docs/MODEL_CARD.md"))
+    parser.add_argument("--release-dir", type=Path, default=Path("paper/release"))
+    parser.add_argument("--figures-dir", type=Path, default=Path("paper/figures"))
+    parser.add_argument("--model-card", type=Path, default=Path("paper/MODEL_CARD.md"))
     parser.add_argument("--paper-pdf", type=Path, default=Path("paper/manuscript/hspe_paper.pdf"))
     parser.add_argument("--token-file", type=Path, required=True)
-    parser.add_argument("--commit-message", default="Upload verified HSPE offline & realtime ONNX/PyTorch weights and evaluation reports")
+    parser.add_argument("--commit-message", default="Upload verified HSPE & HSPE-Fast ONNX/PyTorch weights, 5-page paper, and reports")
     args = parser.parse_args()
 
     token = args.token_file.read_text().strip()

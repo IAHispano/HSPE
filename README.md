@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/Code%20License-MIT-0E8A7D)](https://github.com/IAHispano/HSPE/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://github.com/IAHispano/HSPE)
 
-**HSPE** is a standalone, open-source, high-precision neural fundamental frequency ($F_0$) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (`4.49 MB` ONNX, `65.7× RT` on 1 CPU core) and the strictly causal low-latency streaming model (`0.97 MB` ONNX, `40 ms` lookahead, `270.6× RT` on 1 CPU core) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
+**HSPE** is a standalone, open-source, high-precision neural fundamental frequency ($F_0$) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (**HSPE**, `4.49 MB` ONNX, `65.7× RT` on 1 CPU core) and the strictly causal low-latency streaming model (**HSPE-Fast**, `0.97 MB` ONNX, `40 ms` lookahead, `270.6× RT` on 1 CPU core) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
 
 ---
 
@@ -16,63 +16,64 @@ Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `A
 
 | Tracker | Pitch F1@50c ↑ [95% CI] | Voicing F1 ↑ | Clean F1 ↑ | `room` ↑ | `scene+room+mic` ↑ | `<10c` ↑ | `<50c` ↑ | Oct↑ / Oct↓ ↓ | Chirp Lag (ms) ↓ | 1-Core CPU ×RT ↑ | Dominance (W–L–U) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **HSPE** (`tcn_bigru`, 586k, 4.49 MB) | **0.826** [0.812, 0.838] | **0.868** | 0.945 | **0.869** | **0.698** | **75.5%** | **93.8%** | **0.20 / 0.11%** | 2.43 | 65.7 ± 0.5 | **11–0–0** |
-| **HSPE-Realtime** (`tcn_realtime_v2`, 123k, 0.97 MB, 40 ms causal) | **0.810** [0.797, 0.822] | **0.857** | 0.947 | **0.857** | **0.666** | 71.5% | 92.8% | 0.25 / 0.23% | 10.23 | **270.6 ± 2.2** | **10–1–0** |
-| AstraF0 (1.08M, 2.96 s non-causal, 5kh) | 0.785 [0.768, 0.801] | 0.841 | 0.944 | 0.791 | 0.629 | 69.8% | 91.7% | 0.26 / 0.16% | 0.72 | 320.0 ± 1.9 | 7–2–2 |
-| SwiftF0 (14.4k, non-causal) | 0.781 [0.768, 0.795] | 0.844 | **0.949** | 0.784 | 0.628 | 67.7% | 91.4% | 0.34 / 0.42% | 0.92 | 151.7 ± 0.4 | 7–2–2 |
-| RMVPE (~90M) | 0.768 [0.752, 0.783] | 0.837 | 0.943 | 0.786 | 0.591 | 68.5% | 89.8% | 0.76 / 0.52% | 0.30 | 11.8 ± 0.2 | 7–2–2 |
-| FCPE (~4M) | 0.728 [0.712, 0.742] | 0.812 | 0.935 | 0.744 | 0.513 | 66.0% | 89.3% | 0.73 / 1.02% | 1.34 | 33.0 ± 0.3 | 6–5–0 |
-| PESTO (~29k) | 0.680 [0.663, 0.697] | 0.850 | 0.868 | 0.674 | 0.485 | 38.3% | 81.5% | 3.39 / 0.80% | 2.34 | 14.4 ± 0.0 | 5–6–0 |
+| **HSPE** | **0.826** [0.812, 0.838] | **0.868** | 0.945 | **0.869** | **0.698** | **75.5%** | **93.8%** | **0.20 / 0.11%** | 2.43 | 65.7 ± 0.5 | **11–0–0** |
+| **HSPE-Fast** | **0.810** [0.797, 0.822] | **0.857** | 0.947 | **0.857** | **0.666** | 71.5% | 92.8% | 0.25 / 0.23% | 10.23 | **270.6 ± 2.2** | **10–1–0** |
+| AstraF0 | 0.785 [0.768, 0.801] | 0.841 | 0.944 | 0.791 | 0.629 | 69.8% | 91.7% | 0.26 / 0.16% | 0.72 | 320.0 ± 1.9 | 7–2–2 |
+| SwiftF0 | 0.781 [0.768, 0.795] | 0.844 | **0.949** | 0.784 | 0.628 | 67.7% | 91.4% | 0.34 / 0.42% | 0.92 | 151.7 ± 0.4 | 7–2–2 |
+| RMVPE | 0.768 [0.752, 0.783] | 0.837 | 0.943 | 0.786 | 0.591 | 68.5% | 89.8% | 0.76 / 0.52% | 0.30 | 11.8 ± 0.2 | 7–2–2 |
+| FCPE | 0.728 [0.712, 0.742] | 0.812 | 0.935 | 0.744 | 0.513 | 66.0% | 89.3% | 0.73 / 1.02% | 1.34 | 33.0 ± 0.3 | 6–5–0 |
+| PESTO | 0.680 [0.663, 0.697] | 0.850 | 0.868 | 0.674 | 0.485 | 38.3% | 81.5% | 3.39 / 0.80% | 2.34 | 14.4 ± 0.0 | 5–6–0 |
 | SHS | 0.657 [0.640, 0.672] | 0.773 | 0.894 | 0.675 | 0.454 | 58.7% | 85.9% | 1.43 / 1.65% | 0.41 | **860.8 ± 26.6** | 3–7–1 |
 | Praat | 0.651 [0.634, 0.667] | 0.815 | 0.925 | 0.706 | 0.416 | 57.1% | 78.0% | 0.40 / 4.47% | **0.01** | 452.0 ± 1.8 | 3–7–1 |
 | Harvest | 0.600 [0.584, 0.614] | 0.782 | 0.826 | 0.611 | 0.404 | 56.2% | 81.0% | 0.64 / 0.68% | 0.21 | 9.4 ± 0.1 | 2–9–0 |
 | DIO | 0.560 [0.541, 0.577] | 0.710 | 0.880 | 0.637 | 0.288 | 53.5% | 79.5% | 1.67 / 1.07% | 0.05 | 121.0 ± 4.9 | 1–10–0 |
 | pYIN | 0.506 [0.482, 0.525] | 0.656 | 0.678 | 0.605 | 0.336 | 52.2% | 82.4% | 0.53 / 1.77% | 0.80 | 42.3 ± 1.1 | 0–11–0 |
 
-- **#1 Offline (`11–0–0` unanimous dominance):** Outperforms AstraF0 by **`+4.12 pp`** (`[+2.83, +5.36]`, with `1.84×` fewer params and `~83×` less training audio), SwiftF0 by **`+4.48 pp`** (`[+3.52, +5.26]`), RMVPE by **`+5.77 pp`** (`[+4.61, +7.00]`), and FCPE by **`+9.78 pp`**, with **`75.5%`** `<10c` precision and **`0.20% / 0.11%`** octave errors at **`65.7× RT`** (`5.6×` faster than RMVPE).
-- **#2 Strictly Causal Live (`10–1–0` dominance, `270.6× RT`):** **`HSPE-Realtime`** (`0.97 MB` ONNX, `40 ms` bounded lookahead, `9/9` causal `Pad→Conv` fused bit-identically into AVX2 `Conv2d_nchwc`) beats every non-HSPE tracker—including **AstraF0 (`+2.54 pp`, `74×` lower latency)**, **SwiftF0 (`+2.90 pp` at `1.78×` higher CPU speed!)**, and **RMVPE (`+4.20 pp` at `23×` higher CPU speed!)**—with **`0.8099`** F1 out of the box at default $\theta = 0.50$.
-- **Controlled 6-run architecture validation:** Across 3 paired seeds (`42, 137, 2026`) on strictly singer-disjoint splits (`release/DECISION.md`), `tcn_bigru` outperformed time-symmetrized `tcn_bigru_sym` on all 3 seeds (`+0.549 pp`, 95% CI `[+0.325, +0.819] pp`) due to causal room-decay modeling.
+- **#1 Offline (`11–0–0` unanimous dominance):** **HSPE** (`586k` params, `4.49 MB` ONNX) outperforms AstraF0 by **`+4.12 pp`** (`[+2.83, +5.36]`, with `1.84×` fewer params and `~83×` less training audio), SwiftF0 by **`+4.48 pp`** (`[+3.52, +5.26]`), RMVPE by **`+5.77 pp`** (`[+4.61, +7.00]`), and FCPE by **`+9.78 pp`**, with **`75.5%`** `<10c` precision and **`0.20% / 0.11%`** octave errors at **`65.7× RT`** (`5.6×` faster than RMVPE). Without benchmark threshold tuning (default $\theta = 0.50$), HSPE scores **`0.8218`**.
+- **#2 Strictly Causal Live (`10–1–0` dominance, `270.6× RT`):** **HSPE-Fast** (`123k` params, `0.97 MB` ONNX, `40 ms` bounded lookahead, `9/9` causal `Pad→Conv` fused bit-identically into AVX2 `Conv2d_nchwc`) beats every non-HSPE tracker—including **AstraF0 (`+2.54 pp`, `74×` lower latency)**, **SwiftF0 (`+2.90 pp` at `1.78×` higher CPU speed)**, and **RMVPE (`+4.20 pp` at `23×` higher CPU speed)**—with **`0.8099`** F1 out of the box at default $\theta = 0.50$. On real human singing (MIR-1K), its timing alignment is `+3.87 ms` vs Praat (`+1.06 ms` past offline HSPE); we report its un-gamed `+10.23 ms` anechoic chirp overshoot transparently without probe-chirp training.
+- **Evaluation transparency:** HSPE trains on the official `pitch-benchmark` **train** corpora (`PTDB`, `MOCHA`, `CMUArctic`, `MDBStemSynth`, `NSynth`) and **train** augmentation pools (`LibriSpeech`, `TAU2019`, `MUSDB18`, `simulated_rirs`) plus 3 independent singing corpora (`VocalSet`, `GTSinger`, `SynthSing`), strictly disjoint from all 10 eval corpora and eval degradation pools (`DEMAND`, `AISHELL-3`, `MIR-1K`, `OpenAIR`, `real_rirs`; `0 / 3,395` FLAC MD5 matches). Because our degradation pipeline follows `pitch-benchmark`'s official `scene`/`room`/`mic`/`level` training taxonomy (apples-to-apples with SwiftF0), comparisons against trackers trained outside that protocol benefit from matched degradation coverage on `pitch-benchmark` — we therefore also verify zero-shot generalization independently on 1,000 MIR-1K clips below.
+- **Controlled 6-run architecture validation:** Across 3 paired seeds (`42, 137, 2026`) on strictly singer-disjoint splits ([paper/release/DECISION.md](https://github.com/IAHispano/HSPE/blob/main/paper/release/DECISION.md)), `tcn_bigru` outperformed time-symmetrized `tcn_bigru_sym` on all 3 seeds (`+0.549 pp`, 95% CI `[+0.325, +0.819] pp`) due to causal room-decay modeling.
 
-![Speed–Accuracy Pareto Frontier](https://raw.githubusercontent.com/IAHispano/HSPE/main/docs/figures/pareto_speed_accuracy.png)
+![Speed–Accuracy Pareto Frontier](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/pareto_speed_accuracy.png)
 
-![Acoustic Condition Robustness](https://raw.githubusercontent.com/IAHispano/HSPE/main/docs/figures/condition_robustness.png)
+![Acoustic Condition Robustness](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/condition_robustness.png)
 
 ---
 
 ## Independent Singing Confirmation (MIR-1K, 1,000 Clips, 19 Singers)
 
-Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated vocals and `+10, +5, 0 dB` karaoke accompaniment mixtures at frozen thresholds (5,000 paired bootstrap draws):
+Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated vocals and `+10, +5, 0 dB` karaoke accompaniment mixtures at frozen default thresholds ($\theta = 0.50$ for HSPE and HSPE-Fast; 5,000 paired bootstrap draws):
 
 | Tracker | Exposure | Clean ↑ | +10 dB ↑ | +5 dB ↑ | 0 dB ↑ | Macro F1@50c ↑ [95% CI] | Voicing F1 ↑ | RPA@50c ↑ | Oct % ↓ |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **HSPE (default $\theta=0.50$)** | Zero-shot (60 h) | 0.9517 | **0.9328** | **0.9102** | **0.8614** | **0.9140** [0.9109, 0.9170] | 0.9440 | **0.9383** | **0.23%** |
-| **HSPE ($\theta=0.40$)** | Zero-shot (60 h) | 0.9502 | 0.9309 | 0.9085 | 0.8604 | 0.9125 [0.9093, 0.9155] | **0.9468** | **0.9383** | 0.25% |
-| **HSPE-Realtime (def 0.50)** | Zero-shot (60 h) | 0.9344 | 0.9074 | 0.8713 | 0.7915 | 0.8761 [0.8715, 0.8804] | 0.9167 | 0.9162 | 0.38% |
+| **HSPE** | Zero-shot (60 h) | 0.9517 | **0.9328** | **0.9102** | **0.8614** | **0.9140** [0.9109, 0.9170] | **0.9440** | **0.9383** | **0.23%** |
+| **HSPE-Fast** | Zero-shot (60 h) | 0.9344 | 0.9074 | 0.8713 | 0.7915 | 0.8761 [0.8715, 0.8804] | 0.9167 | 0.9162 | 0.38% |
 | SwiftF0 | Zero-shot | 0.9366 | 0.8736 | 0.8184 | 0.7116 | 0.8350 [0.8303, 0.8397] | 0.9005 | 0.8820 | 1.11% |
 | FCPE | Zero-shot | **0.9780** | 0.8818 | 0.7899 | 0.6029 | 0.8132 [0.8081, 0.8181] | 0.8640 | 0.8756 | 1.76% |
-| Harvest / Praat | Zero-shot (DSP) | 0.817 / 0.958 | 0.695 / 0.568 | 0.544 / 0.346 | 0.323 / 0.186 | 0.5947 / 0.5143 | 0.824 / 0.870 | 0.660 / 0.547 | 3.04 / 13.8% |
+| Harvest | Zero-shot (DSP) | 0.8167 | 0.6952 | 0.5438 | 0.3232 | 0.5947 [0.5879, 0.6018] | 0.8243 | 0.6602 | 3.04% |
+| Praat | Zero-shot (DSP) | 0.9575 | 0.5683 | 0.3456 | 0.1858 | 0.5143 [0.5068, 0.5216] | 0.8703 | 0.5471 | 13.76% |
 | RMVPE$^\dagger$ | In-domain (MIR-1K) | 0.9646 | 0.9669 | 0.9546 | 0.9158 | 0.9505 [0.9486, 0.9523] | 0.9616 | 0.9684 | 0.11% |
 | AstraF0$^\ddagger$ | 5kh + RMVPE ens. | 0.9754 | 0.9682 | 0.9514 | 0.8997 | 0.9487 [0.9466, 0.9507] | 0.9602 | 0.9677 | 0.13% |
-| PESTO$^\dagger$ (`mir-1k_g7`) | In-domain (MIR-1K) | 0.9579 | 0.8428 | 0.7765 | 0.6613 | 0.8096 [0.8057, 0.8136] | 0.8826 | 0.9076 | 1.98% |
+| PESTO$^\dagger$ | In-domain (MIR-1K) | 0.9579 | 0.8428 | 0.7765 | 0.6613 | 0.8096 [0.8057, 0.8136] | 0.8826 | 0.9076 | 1.98% |
 
-$^\dagger$Trained directly on MIR-1K. $^\ddagger$Trained on 5,000 h of undisclosed real-world music/vocal mixtures pseudo-labeled with a 7-tracker ensemble including RMVPE.
+$^\dagger$Trained directly on MIR-1K (`PESTO` uses `mir-1k_g7`). $^\ddagger$Trained on 5,000 h of real-world music/vocal mixtures pseudo-labeled with a 7-tracker ensemble including RMVPE.
 
-![MIR-1K Independent Confirmation](https://raw.githubusercontent.com/IAHispano/HSPE/main/docs/figures/mir1k_confirmation.png)
+![MIR-1K Independent Confirmation](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/mir1k_confirmation.png)
 
 ---
 
 ## Architecture Overview
 
-![HSPE Architecture](https://raw.githubusercontent.com/IAHispano/HSPE/main/docs/figures/fig_hspe_architecture.png)
+![HSPE Architecture](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/fig_hspe_architecture.png)
 
 1. **Native `100 Hz` (`hop = 160` @ `16 kHz` = `10 ms`) Grid** — Centered STFT frames covering 6 full octaves (`32.7–2134 Hz`) in a single pass without high-register octave folding.
-2. **Exact-Multiple Multi-Resolution Complex STFT (`480, 960, 1920` = `30, 60, 120 ms` offline; single `960` = `60 ms` live)** — Integer multiples of `hop = 160` eliminate `Gather` overhead during ONNX framing via zero-scatter `Reshape + Concat` and 2-stage Cooley-Tukey factored DFT.
+2. **Exact-Multiple Multi-Resolution Complex STFT (`480, 960, 1920` = `30, 60, 120 ms` offline; single `960` = `60 ms` fast)** — Integer multiples of `hop = 160` eliminate `Gather` overhead during ONNX framing via zero-scatter `Reshape + Concat` and 2-stage Cooley-Tukey factored DFT.
 3. **Gain-Invariant RMS-Normalized Log-Magnitude + Shift-Equivariant Phase Coherence / IFD** — Per-frame RMS-normalized log-magnitude paired with rotated adjacent cross-spectrum (`conj(S[t-1]) · S[t] · exp(-i 2π f_r H / sr)`, zero `atan2` ops) provides sub-bin instantaneous frequency resolution (`<10c` vibrato) and separates phase-coherent harmonics from noise and reverberation (`+1.53 pp` ablation gain).
-4. **Exact-Slice Harmonic & Inter-Harmonic Valley Stacking (`B = 36` offline / `B = 24` live)** — Contiguous slicing over subharmonics (`0.5`), fundamental (`1.0`), inter-harmonic valleys (`1.5, 2.5`), and overtones (`2..8`) collapses octave errors while restricting backbone compute to the 6-octave pitch grid.
-5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (`tcn_bigru`, `65.7× RT`) offline or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (`tcn_realtime_v2`, `40 ms` lookahead, `270.6× RT`) trained with `35%` cold-start utterances and cross-$B$ clean-teacher distillation.
+4. **Exact-Slice Harmonic & Inter-Harmonic Valley Stacking (`B = 36` offline / `B = 24` fast)** — Contiguous slicing over subharmonics (`0.5`), fundamental (`1.0`), inter-harmonic valleys (`1.5, 2.5`), and overtones (`2..8`) collapses octave errors while restricting backbone compute to the 6-octave pitch grid.
+5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (**HSPE**, `65.7× RT`) or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (**HSPE-Fast**, `40 ms` lookahead, `270.6× RT`) trained with `35%` cold-start utterances and cross-$B$ clean-teacher distillation.
 6. **Distribution-Aware Multi-Cue Confidence Head** — Combines pitch-distribution attention features, entropy, peak margin, octave/fifth competition, spectral flatness, energy-weighted phase coherence, and multi-band loudness into a Platt-calibrated correctness score (`Pr(voiced ∧ |err| ≤ 50c)`) plus an auxiliary voicing head.
 
-See [docs/architecture.md](https://github.com/IAHispano/HSPE/blob/main/docs/architecture.md) and [docs/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/docs/MODEL_CARD.md) for complete details, limitations, and split audits.
+See [paper/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md) and the [5-Page Technical Paper](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for complete details, limitations, and split audits.
 
 ---
 
@@ -107,12 +108,12 @@ voiced_f0 = res.voiced_pitch(0.5) # [T] 0.0 where unvoiced
 f0, conf = detector.predict(audio, sample_rate=16000, fmin=50.0, fmax=2000.0, threshold=0.5)
 ```
 
-### Python API — Low-Latency Causal Streaming (`40 ms` lookahead, `270.6× RT`)
+### Python API — Low-Latency Causal Streaming (`HSPE-Fast`, `40 ms` lookahead, `270.6× RT`)
 
 ```python
 from hspe import HSPE
 
-detector = HSPE.from_pretrained("realtime", device="cpu")
+detector = HSPE.from_pretrained("fast", device="cpu")
 stream = detector.stream(fmin=50.0, fmax=2000.0)
 
 for chunk in audio_chunks:
@@ -123,8 +124,8 @@ final = stream.flush()
 ### Command-Line Interface
 
 ```bash
-hspe input.wav --out pitch.csv                    # Offline flagship (auto-downloaded)
-hspe input.wav --model realtime --out pitch.csv   # Causal streaming model (270.6x RT)
+hspe input.wav --out pitch.csv                # Flagship offline model (auto-downloaded)
+hspe input.wav --model fast --out pitch.csv   # Causal streaming HSPE-Fast (270.6x RT)
 # Supports .csv, .npy, .npz, and .json outputs (--fmin, --fmax, --threshold, --hop, --device, --threads)
 ```
 
@@ -135,45 +136,43 @@ hspe input.wav --model realtime --out pitch.csv   # Causal streaming model (270.
 ```bash
 # 1. Run full unit & release interface tests (CPU-only)
 PYTHONPATH=. .venv/bin/python tests/test_hspe.py
-PYTHONPATH=. .venv/bin/python -m unittest tests.test_v2 tests.test_release -v
+PYTHONPATH=. .venv/bin/python -m unittest tests.test_release -v
 
 # 2. Verify cryptographic digests of packaged release artifacts
-(cd release && sha256sum -c SHA256SUMS)
+(cd paper/release && sha256sum -c SHA256SUMS)
 
 # 3. Train flagship offline model on the audited singer-disjoint split
 PYTHONPATH=. .venv/bin/python -m hspe.train \
     --preset tcn_bigru --out runs/final_offline_65ep --seed 137 \
-    --split-file release/splits_singer_disjoint.json --eval-seed 42 \
+    --split-file paper/release/splits_singer_disjoint.json --eval-seed 42 \
     --epochs 65 --epoch-samples 12000 --batch-size 16 --workers 4 \
     --validate-every 10 --resume --keep-epoch-ckpts
 
-# 4. Train causal realtime v2 streaming model (with cross-B teacher distillation + cold-start)
+# 4. Train causal HSPE-Fast model (with cross-B teacher distillation + cold-start)
 PYTHONPATH=. .venv/bin/python -m hspe.train \
-    --preset tcn_realtime_v2 --out runs/final_realtime_v2 --seed 42 \
-    --split-file release/splits_singer_disjoint.json --eval-seed 42 \
+    --preset tcn_fast --out runs/final_realtime_v2 --seed 42 \
+    --split-file paper/release/splits_singer_disjoint.json --eval-seed 42 \
     --clean-teacher runs/final_offline_65ep/weights.pt --teacher-weight 0.35 \
     --cold-start-prob 0.35 --lr 0.002 --epochs 50 --epoch-samples 12000 \
     --batch-size 16 --workers 2 --validate-every 10 --resume --keep-epoch-ckpts
 
 # 5. Export verified self-contained ONNX graph (automatically folds causal Pads into Conv)
 PYTHONPATH=. .venv/bin/python -m hspe.export_onnx \
-    --weights runs/final_offline_65ep/weights.pt --out release/hspe_offline.onnx
+    --weights runs/final_offline_65ep/weights.pt --out paper/release/hspe_offline.onnx
 ```
 
-## Documentation & Artifacts
+## Paper & Release Artifacts (`paper/`)
 - [5-Page Technical Paper (PDF)](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) & [LaTeX Source](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.tex)
 - [Pretrained Weights on Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE)
-- [Model Card & Limitations](https://github.com/IAHispano/HSPE/blob/main/docs/MODEL_CARD.md)
-- [Architecture Design](https://github.com/IAHispano/HSPE/blob/main/docs/architecture.md)
-- [Controlled 6-Run Selection Decision](https://github.com/IAHispano/HSPE/blob/main/release/DECISION.md)
-- [12-Tracker pitch-benchmark v2.1 Report](https://github.com/IAHispano/HSPE/blob/main/release/BENCHMARK_REPORT.md)
-- [MIR-1K Independent Confirmation Report](https://github.com/IAHispano/HSPE/blob/main/release/MIR1K_REPORT.md)
-- [V2 Experimental Notes](https://github.com/IAHispano/HSPE/blob/main/docs/v2.md)
+- [Model Card & Limitations](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md)
+- [Controlled 6-Run Selection Decision](https://github.com/IAHispano/HSPE/blob/main/paper/release/DECISION.md)
+- [12-Tracker pitch-benchmark v2.1 Report](https://github.com/IAHispano/HSPE/blob/main/paper/release/BENCHMARK_REPORT.md)
+- [MIR-1K Independent Confirmation Report](https://github.com/IAHispano/HSPE/blob/main/paper/release/MIR1K_REPORT.md)
 
 ## License & Citation
 
 - **Source code (`hspe/`, `scripts/`, `tests/`):** [MIT License](https://github.com/IAHispano/HSPE/blob/main/LICENSE).
-- **Pretrained weights (`hspe_offline.{onnx,pt}`, `hspe_realtime.{onnx,pt}`):** Released for research and non-commercial evaluation on [Hugging Face](https://huggingface.co/IAHispano/HSPE); see [docs/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/docs/MODEL_CARD.md) for dataset provenance and licensing notes.
+- **Pretrained weights (`hspe_offline.{onnx,pt}`, `hspe_fast.{onnx,pt}`):** Released for research and non-commercial evaluation on [Hugging Face](https://huggingface.co/IAHispano/HSPE); see [paper/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md) for dataset provenance and licensing notes.
 
 ```bibtex
 @misc{aznar2026hspe,

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build sdist and wheel
+        run: uv build
+
+      - name: Verify lightweight zero-PyTorch wheel install
+        run: |
+          uv venv .ci_venv --python ${{ matrix.python-version }}
+          uv pip install --python .ci_venv/bin/python dist/*.whl
+          .ci_venv/bin/python -c 'import sys, hspe; from hspe import HSPE; assert "torch" not in sys.modules; print("OK:", hspe.__version__)'
+          .ci_venv/bin/hspe --help

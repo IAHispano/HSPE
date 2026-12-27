@@ -1,5 +1,16 @@
 *
 !/.gitignore
+!/MODEL_CARD.md
+!/figures/
+/figures/*
+!/figures/*.png
+!/figures/*.svg
+!/release/
+/release/*
+!/release/*.md
+!/release/*.json
+!/release/*.csv
+!/release/SHA256SUMS
 !/manuscript/
 /manuscript/*
 !/manuscript/hspe_paper.tex
