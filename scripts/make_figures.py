@@ -157,7 +157,7 @@ def plot_pareto(full_summary: dict, out_dirs: list[Path]) -> None:
 
     ax.scatter([], [], s=58, color="#374151", label="Local baselines (same 1-core CPU)")
     ax.set_xscale("log")
-    ax.set_xlim(0.25, 3600)
+    ax.set_xlim(0.25, 10000)
     ax.set_xlabel("Single-Core CPU Speed (× Real Time, log scale) → faster")
     ax.set_ylabel("Pitch F1 @ 50 cents (10 corpora × 8 degraded conditions) ↑")
     ax.set_title("Speed–Accuracy Pareto Frontier on pitch-benchmark v2.1")
@@ -344,8 +344,8 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
         "ytick.labelsize": 7.8,
         "pdf.fonttype": 42,
     }):
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.10), dpi=300, gridspec_kw={"width_ratios": [1.04, 1.0]})
-        plt.subplots_adjust(wspace=0.22, bottom=0.18)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 3.25), dpi=300, gridspec_kw={"width_ratios": [1.05, 1.0]})
+        plt.subplots_adjust(wspace=0.22, bottom=0.21, top=0.89)
 
         # --- Panel (a): Speed-Accuracy Pareto ---
         local_names = {row["tracker"] for row in full_summary["overview"]}
@@ -382,24 +382,24 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
             pareto_pts.append((x, y, name))
             if name == "HSPE":
                 ax1.scatter([x], [y], s=185, color=C_NAVY, marker="*", edgecolors="white", linewidths=0.7, zorder=8, label="HSPE (Offline, 1-core)")
-                ax1.annotate(f"HSPE ({y:.3f}, {x:.0f}×)", (x, y), xytext=(-26, 10), textcoords="offset points", fontsize=7.9, fontweight="bold", color=C_NAVY)
+                ax1.annotate(f"HSPE ({y:.3f}, {x:.0f}×)", (x, y), xytext=(-22, 10), textcoords="offset points", fontsize=7.9, fontweight="bold", color=C_NAVY)
             elif name in ("HSPE-Fast", "HSPE-Realtime"):
                 ax1.scatter([x], [y], s=78, color=C_TEAL, marker="D", edgecolors="white", linewidths=0.7, zorder=8, label="HSPE-Fast (Causal)")
-                ax1.annotate(f"HSPE-Fast ({y:.3f}, {x:.0f}×)", (x, y), xytext=(8, 7), ha="left", textcoords="offset points", fontsize=7.5, fontweight="bold", color=C_TEAL_DK)
+                ax1.annotate(f"HSPE-Fast ({y:.3f}, {x:.0f}×)", (x, y), xytext=(6, 8), ha="left", textcoords="offset points", fontsize=7.5, fontweight="bold", color=C_TEAL_DK)
             else:
                 ax1.scatter([x], [y], s=44, color=C_SLATE, edgecolors="white", linewidths=0.5, zorder=5)
-                dx, dy = 5, 2
+                dx, dy, ha = 5, 2, "left"
                 if name == "SwiftF0":
                     dx, dy = -44, -12
                 elif name == "AstraF0":
                     dx, dy = 6, -4
                 elif name == "SHS":
-                    dx, dy = -28, 6
+                    dx, dy = 6, 4
                 elif name == "Praat":
-                    dx, dy = -32, -10
+                    dx, dy, ha = -6, 1, "right"
                 elif name == "DIO":
                     dx, dy = 5, -3
-                ax1.annotate(name, (x, y), xytext=(dx, dy), textcoords="offset points", fontsize=7.2, color=C_INK)
+                ax1.annotate(name, (x, y), xytext=(dx, dy), ha=ha, textcoords="offset points", fontsize=7.2, color=C_INK)
 
         pts_sorted = sorted(pareto_pts, key=lambda t: t[0], reverse=True)
         frontier, best_y = [], -1.0
@@ -412,8 +412,8 @@ def plot_paper_combined(full_summary: dict, out_dirs: list[Path]) -> None:
             ax1.plot([p[0] for p in frontier], [p[1] for p in frontier], color=C_NAVY, linestyle="--", linewidth=1.2, alpha=0.65, label="Local Pareto frontier", zorder=3)
         ax1.scatter([], [], s=44, color=C_SLATE, edgecolors="white", linewidths=0.5, label="Local baselines (1-core)")
         ax1.set_xscale("log")
-        ax1.set_xlim(0.25, 3400)
-        ax1.set_ylim(0.48, 0.875)
+        ax1.set_xlim(0.25, 13000)
+        ax1.set_ylim(0.48, 0.885)
         ax1.set_xlabel("Single-Core CPU Speed (× Real Time, log scale)", fontsize=8.1, color=C_INK)
         ax1.set_ylabel("Macro Pitch F1 @ 50 cents", fontsize=8.1, color=C_INK)
         t1 = ax1.text(0.5, 1.035, "Speed vs. Pitch Accuracy Pareto Frontier", transform=ax1.transAxes, ha="center", va="bottom", fontsize=9.0, fontweight="bold", color=C_INK)
