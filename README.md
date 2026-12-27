@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/Code%20License-MIT-0E8A7D)](https://github.com/IAHispano/HSPE/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://github.com/IAHispano/HSPE)
 
-**HSPE** is a standalone, open-source, high-precision neural fundamental frequency ($F_0$) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (**HSPE**, `4.49 MB` ONNX, `65.7× RT` on 1 CPU core) and the strictly causal low-latency streaming model (**HSPE-Fast**, `0.97 MB` ONNX, `40 ms` lookahead, `270.6× RT` on 1 CPU core) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
+**HSPE** is a standalone, open-source, high-precision neural fundamental frequency (F0) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (**HSPE**, `4.49 MB` ONNX, `65.7× RT` on 1 CPU core) and the strictly causal low-latency streaming model (**HSPE-Fast**, `0.97 MB` ONNX, `40 ms` lookahead, `270.6× RT` on 1 CPU core) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
 
 ---
 
@@ -29,8 +29,8 @@ Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `A
 | DIO | 0.560 [0.541, 0.577] | 0.710 | 0.880 | 0.637 | 0.288 | 53.5% | 79.5% | 1.67 / 1.07% | 0.05 | 121.0 ± 4.9 | 1–10–0 |
 | pYIN | 0.506 [0.482, 0.525] | 0.656 | 0.678 | 0.605 | 0.336 | 52.2% | 82.4% | 0.53 / 1.77% | 0.80 | 42.3 ± 1.1 | 0–11–0 |
 
-- **#1 Offline (`11–0–0` unanimous dominance):** **HSPE** (`586k` params, `4.49 MB` ONNX) outperforms AstraF0 by **`+4.12 pp`** (`[+2.83, +5.36]`, with `1.84×` fewer params and `~83×` less training audio), SwiftF0 by **`+4.48 pp`** (`[+3.52, +5.26]`), RMVPE by **`+5.77 pp`** (`[+4.61, +7.00]`), and FCPE by **`+9.78 pp`**, with **`75.5%`** `<10c` precision and **`0.20% / 0.11%`** octave errors at **`65.7× RT`** (`5.6×` faster than RMVPE). Without benchmark threshold tuning (default $\theta = 0.50$), HSPE scores **`0.8218`**.
-- **#2 Strictly Causal Live (`10–1–0` dominance, `270.6× RT`):** **HSPE-Fast** (`123k` params, `0.97 MB` ONNX, `40 ms` bounded lookahead, `9/9` causal `Pad→Conv` fused bit-identically into AVX2 `Conv2d_nchwc`) beats every non-HSPE tracker—including **AstraF0 (`+2.54 pp`, `74×` lower latency)**, **SwiftF0 (`+2.90 pp` at `1.78×` higher CPU speed)**, and **RMVPE (`+4.20 pp` at `23×` higher CPU speed)**—with **`0.8099`** F1 out of the box at default $\theta = 0.50$. On real human singing (MIR-1K), its timing alignment is `+3.87 ms` vs Praat (`+1.06 ms` past offline HSPE); we report its un-gamed `+10.23 ms` anechoic chirp overshoot transparently without probe-chirp training.
+- **#1 Offline (`11–0–0` unanimous dominance):** **HSPE** (`586k` params, `4.49 MB` ONNX) outperforms AstraF0 by **`+4.12 pp`** (`[+2.83, +5.36]`, with `1.84×` fewer params and `~83×` less training audio), SwiftF0 by **`+4.48 pp`** (`[+3.52, +5.26]`), RMVPE by **`+5.77 pp`** (`[+4.61, +7.00]`), and FCPE by **`+9.78 pp`**, with **`75.5%`** `<10c` precision and **`0.20% / 0.11%`** octave errors at **`65.7× RT`** (`5.6×` faster than RMVPE). Without benchmark threshold tuning (default θ = 0.50), HSPE scores **`0.8218`**.
+- **#2 Strictly Causal Live (`10–1–0` dominance, `270.6× RT`):** **HSPE-Fast** (`123k` params, `0.97 MB` ONNX, `40 ms` bounded lookahead, `9/9` causal `Pad→Conv` fused bit-identically into AVX2 `Conv2d_nchwc`) beats every non-HSPE tracker—including **AstraF0 (`+2.54 pp`, `74×` lower latency)**, **SwiftF0 (`+2.90 pp` at `1.78×` higher CPU speed)**, and **RMVPE (`+4.20 pp` at `23×` higher CPU speed)**—with **`0.8099`** F1 out of the box at default θ = 0.50. On real human singing (MIR-1K), its timing alignment is `+3.87 ms` vs Praat (`+1.06 ms` past offline HSPE); we report its un-gamed `+10.23 ms` anechoic chirp overshoot transparently without probe-chirp training.
 - **Evaluation transparency:** HSPE trains on the official `pitch-benchmark` **train** corpora (`PTDB`, `MOCHA`, `CMUArctic`, `MDBStemSynth`, `NSynth`) and **train** augmentation pools (`LibriSpeech`, `TAU2019`, `MUSDB18`, `simulated_rirs`) plus 3 independent singing corpora (`VocalSet`, `GTSinger`, `SynthSing`), strictly disjoint from all 10 eval corpora and eval degradation pools (`DEMAND`, `AISHELL-3`, `MIR-1K`, `OpenAIR`, `real_rirs`; `0 / 3,395` FLAC MD5 matches). Because our degradation pipeline follows `pitch-benchmark`'s official `scene`/`room`/`mic`/`level` training taxonomy (apples-to-apples with SwiftF0), comparisons against trackers trained outside that protocol benefit from matched degradation coverage on `pitch-benchmark` — we therefore also verify zero-shot generalization independently on 1,000 MIR-1K clips below.
 - **Controlled 6-run architecture validation:** Across 3 paired seeds (`42, 137, 2026`) on strictly singer-disjoint splits ([paper/release/DECISION.md](https://github.com/IAHispano/HSPE/blob/main/paper/release/DECISION.md)), `tcn_bigru` outperformed time-symmetrized `tcn_bigru_sym` on all 3 seeds (`+0.549 pp`, 95% CI `[+0.325, +0.819] pp`) due to causal room-decay modeling.
 
@@ -42,7 +42,7 @@ Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `A
 
 ## Independent Singing Confirmation (MIR-1K, 1,000 Clips, 19 Singers)
 
-Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated vocals and `+10, +5, 0 dB` karaoke accompaniment mixtures at frozen default thresholds ($\theta = 0.50$ for HSPE and HSPE-Fast; 5,000 paired bootstrap draws):
+Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated vocals and `+10, +5, 0 dB` karaoke accompaniment mixtures at frozen default thresholds (θ = 0.50 for HSPE and HSPE-Fast; 5,000 paired bootstrap draws):
 
 | Tracker | Exposure | Clean ↑ | +10 dB ↑ | +5 dB ↑ | 0 dB ↑ | Macro F1@50c ↑ [95% CI] | Voicing F1 ↑ | RPA@50c ↑ | Oct % ↓ |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -52,11 +52,11 @@ Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated
 | FCPE | Zero-shot | **0.9780** | 0.8818 | 0.7899 | 0.6029 | 0.8132 [0.8081, 0.8181] | 0.8640 | 0.8756 | 1.76% |
 | Harvest | Zero-shot (DSP) | 0.8167 | 0.6952 | 0.5438 | 0.3232 | 0.5947 [0.5879, 0.6018] | 0.8243 | 0.6602 | 3.04% |
 | Praat | Zero-shot (DSP) | 0.9575 | 0.5683 | 0.3456 | 0.1858 | 0.5143 [0.5068, 0.5216] | 0.8703 | 0.5471 | 13.76% |
-| RMVPE$^\dagger$ | In-domain (MIR-1K) | 0.9646 | 0.9669 | 0.9546 | 0.9158 | 0.9505 [0.9486, 0.9523] | 0.9616 | 0.9684 | 0.11% |
-| AstraF0$^\ddagger$ | 5kh + RMVPE ens. | 0.9754 | 0.9682 | 0.9514 | 0.8997 | 0.9487 [0.9466, 0.9507] | 0.9602 | 0.9677 | 0.13% |
-| PESTO$^\dagger$ | In-domain (MIR-1K) | 0.9579 | 0.8428 | 0.7765 | 0.6613 | 0.8096 [0.8057, 0.8136] | 0.8826 | 0.9076 | 1.98% |
+| RMVPE* | In-domain (MIR-1K) | 0.9646 | 0.9669 | 0.9546 | 0.9158 | 0.9505 [0.9486, 0.9523] | 0.9616 | 0.9684 | 0.11% |
+| AstraF0* | 5kh + RMVPE ens. | 0.9754 | 0.9682 | 0.9514 | 0.8997 | 0.9487 [0.9466, 0.9507] | 0.9602 | 0.9677 | 0.13% |
+| PESTO* | In-domain (MIR-1K) | 0.9579 | 0.8428 | 0.7765 | 0.6613 | 0.8096 [0.8057, 0.8136] | 0.8826 | 0.9076 | 1.98% |
 
-$^\dagger$Trained directly on MIR-1K (`PESTO` uses `mir-1k_g7`). $^\ddagger$Trained on 5,000 h of real-world music/vocal mixtures pseudo-labeled with a 7-tracker ensemble including RMVPE.
+*Trained directly on MIR-1K (`PESTO` uses `mir-1k_g7`). *Trained on 5,000 h of real-world music/vocal mixtures pseudo-labeled with a 7-tracker ensemble including RMVPE.
 
 ![MIR-1K Independent Confirmation](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/mir1k_confirmation.png)
 
@@ -70,7 +70,7 @@ $^\dagger$Trained directly on MIR-1K (`PESTO` uses `mir-1k_g7`). $^\ddagger$Trai
 2. **Exact-Multiple Multi-Resolution Complex STFT (`480, 960, 1920` = `30, 60, 120 ms` offline; single `960` = `60 ms` fast)** — Integer multiples of `hop = 160` eliminate `Gather` overhead during ONNX framing via zero-scatter `Reshape + Concat` and 2-stage Cooley-Tukey factored DFT.
 3. **Gain-Invariant RMS-Normalized Log-Magnitude + Shift-Equivariant Phase Coherence / IFD** — Per-frame RMS-normalized log-magnitude paired with rotated adjacent cross-spectrum (`conj(S[t-1]) · S[t] · exp(-i 2π f_r H / sr)`, zero `atan2` ops) provides sub-bin instantaneous frequency resolution (`<10c` vibrato) and separates phase-coherent harmonics from noise and reverberation (`+1.53 pp` ablation gain).
 4. **Exact-Slice Harmonic & Inter-Harmonic Valley Stacking (`B = 36` offline / `B = 24` fast)** — Contiguous slicing over subharmonics (`0.5`), fundamental (`1.0`), inter-harmonic valleys (`1.5, 2.5`), and overtones (`2..8`) collapses octave errors while restricting backbone compute to the 6-octave pitch grid.
-5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (**HSPE**, `65.7× RT`) or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (**HSPE-Fast**, `40 ms` lookahead, `270.6× RT`) trained with `35%` cold-start utterances and cross-$B$ clean-teacher distillation.
+5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (**HSPE**, `65.7× RT`) or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (**HSPE-Fast**, `40 ms` lookahead, `270.6× RT`) trained with `35%` cold-start utterances and cross-B clean-teacher distillation.
 6. **Distribution-Aware Multi-Cue Confidence Head** — Combines pitch-distribution attention features, entropy, peak margin, octave/fifth competition, spectral flatness, energy-weighted phase coherence, and multi-band loudness into a Platt-calibrated correctness score (`Pr(voiced ∧ |err| ≤ 50c)`) plus an auxiliary voicing head.
 
 See [paper/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md) and the [5-Page Technical Paper](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for complete details, limitations, and split audits.
