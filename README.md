@@ -6,11 +6,19 @@
 [![License: MIT](https://img.shields.io/badge/Code%20License-MIT-0E8A7D)](https://github.com/IAHispano/HSPE/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://github.com/IAHispano/HSPE)
 
-**HSPE** is a standalone, open-source, high-precision neural fundamental frequency (F0) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (**HSPE**, `4.49 MB` ONNX, `65.7× RT` on 1 CPU core) and the strictly causal low-latency streaming model (**HSPE-Fast**, `0.97 MB` ONNX, `40 ms` lookahead, `270.6× RT` on 1 CPU core) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
+**HSPE** is a standalone, open-source, high-precision neural fundamental frequency (F0) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the flagship offline model (**HSPE**, `4.49 MB` ONNX) and the strictly causal low-latency streaming model (**HSPE-Fast**, `0.97 MB` ONNX, `40 ms` lookahead) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights are hosted on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
 
 ---
 
-## Key Results (`pitch-benchmark` v2.1)
+## HSPE 1.1.0
+
+- **Subharmonic roughness robustness:** Rough or raspy vocals with faint period-2 (`f0/2`) or period-3 (`f0/3`) subharmonics can pull pitch trackers down by an octave or twelfth. Both models are fine-tuned with phase-locked period-2/3 vocal-roughness modulation (`f0/3` high-note error `72.09% → 0.00%` offline, `48.01% → 1.41%` Fast on simulated MIR-1K roughness; `pitch-benchmark` v2.1 `0.8247` / `0.8116` and MIR-1K `0.9144` / `0.8775`, with worst chirp lag improved to `2.00` / `9.31 ms`). On held-out natural singing validation clips, `Pharyngeal` (`0.996` / `0.995`) and `lip_trill` (`0.964` / `0.960`) hold steady while VocalSet `vocal_fry` trades `-0.85` / `-1.35 pp` (`0.979 → 0.971` / `0.976 → 0.962`).
+- **Stateful causal streaming parity (`HSPE-Fast`):** `hspe_fast.onnx` now carries committed GRU activations across chunk trims and >30 s windows (`history` overridable initializer + `states` output, `stream_left_frames = 63`), keeping `40 ms` lookahead and `0.97 MB` size while eliminating live voicing mismatches (`22 → 0` on 10 ms chunks at `2.63 ms` median / `2.68 ms` p95 on 1 CPU core; `0 / 39,312` irregular-chunk disagreements across 50 MIR-1K vocals, max confidence gap `1.25×10⁻⁶`). `HSPEStream` also retains `soxr` resampling filter state until `flush()`.
+- **Versioned weights & backwards compatibility:** Install with `pip install -U hspe`. Built-in aliases download from [`v1.1.0/` on Hugging Face](https://huggingface.co/IAHispano/HSPE/tree/main/v1.1.0); explicit local paths continue using your chosen file, and root `v1.0.0` weights remain untouched for older clients.
+
+See [paper/v1.1.0/README.md](paper/v1.1.0/README.md) (full metrics, natural-vocal checks, streaming parity, and checksums) and Appendix A of the [5-page paper](paper/manuscript/hspe_paper.pdf). The full 12-tracker tables and figures below document **v1.0.0**.
+
+## Original v1.0.0 results (`pitch-benchmark` v2.1)
 
 Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `AVID`, `Bach10Synth`, `FDA`, `KEELE`, `OSFGlottis`, `SVD`, `SpeechSynth`, `URMP`, `Vocadito`) and the full **`2³` acoustic degradation matrix** (`scene`, `room`, `mic` and all interactions; 90 matched cells per tracker, 0 failures, 20,000 paired clip bootstrap draws, single-core pinned idle CPU throughput on AMD Ryzen 5 5600):
 
@@ -40,7 +48,7 @@ Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `A
 
 ---
 
-## Independent Singing Confirmation (MIR-1K, 1,000 Clips, 19 Singers)
+## Original v1.0.0 singing evaluation (MIR-1K, 1,000 Clips, 19 Singers)
 
 Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated vocals and `+10, +5, 0 dB` karaoke accompaniment mixtures at frozen default thresholds (θ = 0.50 for HSPE and HSPE-Fast; 5,000 paired bootstrap draws):
 
@@ -70,7 +78,7 @@ Evaluated across all 1,000 MIR-1K clips (19 unseen singers) under clean isolated
 2. **Exact-Multiple Multi-Resolution Complex STFT (`480, 960, 1920` = `30, 60, 120 ms` offline; single `960` = `60 ms` fast)** — Integer multiples of `hop = 160` eliminate `Gather` overhead during ONNX framing via zero-scatter `Reshape + Concat` and 2-stage Cooley-Tukey factored DFT.
 3. **Gain-Invariant RMS-Normalized Log-Magnitude + Shift-Equivariant Phase Coherence / IFD** — Per-frame RMS-normalized log-magnitude paired with rotated adjacent cross-spectrum (`conj(S[t-1]) · S[t] · exp(-i 2π f_r H / sr)`, zero `atan2` ops) provides sub-bin instantaneous frequency resolution (`<10c` vibrato) and separates phase-coherent harmonics from noise and reverberation (`+1.53 pp` ablation gain).
 4. **Exact-Slice Harmonic & Inter-Harmonic Valley Stacking (`B = 36` offline / `B = 24` fast)** — Contiguous slicing over subharmonics (`0.5`), fundamental (`1.0`), inter-harmonic valleys (`1.5, 2.5`), and overtones (`2..8`) collapses octave errors while restricting backbone compute to the 6-octave pitch grid.
-5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (**HSPE**, `65.7× RT`) or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (**HSPE-Fast**, `40 ms` lookahead, `270.6× RT`) trained with `35%` cold-start utterances and cross-B clean-teacher distillation.
+5. **NCHWc-ReLU Harmo-Temporal TCN + Frequency-Subsampled Recurrent Context** — Multi-scale dilated temporal convolutions with mid-backbone Temporal FiLM and either a `2×96` BiGRU (**HSPE**, `65.7× RT`) or a `9/9` `Pad→Conv`-fused `1×64` strictly causal GRU (**HSPE-Fast**, `40 ms` lookahead) trained with `35%` cold-start utterances and cross-B clean-teacher distillation.
 6. **Distribution-Aware Multi-Cue Confidence Head** — Combines pitch-distribution attention features, entropy, peak margin, octave/fifth competition, spectral flatness, energy-weighted phase coherence, and multi-band loudness into a Platt-calibrated correctness score (`Pr(voiced ∧ |err| ≤ 50c)`) plus an auxiliary voicing head.
 
 See [paper/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md) and the [5-Page Technical Paper](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for complete details, limitations, and split audits.
@@ -108,7 +116,7 @@ voiced_f0 = res.voiced_pitch(0.5) # [T] 0.0 where unvoiced
 f0, conf = detector.predict(audio, sample_rate=16000, fmin=50.0, fmax=2000.0, threshold=0.5)
 ```
 
-### Python API — Low-Latency Causal Streaming (`HSPE-Fast`, `40 ms` lookahead, `270.6× RT`)
+### Python API — Low-Latency Causal Streaming (`HSPE-Fast`, `40 ms` lookahead)
 
 ```python
 from hspe import HSPE
@@ -121,11 +129,17 @@ for chunk in audio_chunks:
 final = stream.flush()
 ```
 
+Fast v1.1 carries recurrent state between chunks. Use one stream per source and keep the sample rate fixed until `flush()`, which returns the tail and resets the stream. The model requires 40 ms of lookahead at 16 kHz. Resampling and audio devices can add buffering. Older ONNX files still work but cannot retain recurrent state across buffer trims.
+
+For direct ONNX Runtime use, request `["pitch", "confidence"]` by name. The new Fast graph also returns `states`. Its optional `history` input defaults to an empty sequence for batch inference. Both state tensors have shape `[1, frames, 64]`. When streaming, keep the states for the retained, already emitted audio prefix only. The Python stream handles this automatically.
+
+To verify a trained Fast export locally, set `HSPE_TEST_FAST` to its path when running pytest. To compare streaming and batch on a directory of mono or right-channel vocal WAV files, run `python -m scripts.validate_stream model.onnx path/to/wavs --out parity.json`.
+
 ### Command-Line Interface
 
 ```bash
 hspe input.wav --out pitch.csv                # Flagship offline model (auto-downloaded)
-hspe input.wav --model fast --out pitch.csv   # Causal streaming HSPE-Fast (270.6x RT)
+hspe input.wav --model fast --out pitch.csv   # Causal streaming HSPE-Fast
 # Supports .csv, .npy, .npz, and .json outputs (--fmin, --fmax, --threshold, --hop, --device, --threads)
 ```
 

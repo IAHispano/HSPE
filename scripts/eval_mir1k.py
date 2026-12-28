@@ -1,7 +1,7 @@
-"""Zero-shot independent singing confirmation benchmark on MIR-1K (1,000 clips, 19 singers).
+"""Singing regression benchmark on MIR-1K (1,000 clips, 19 singers).
 
 MIR-1K singing vocals (right channel) and human-labeled pitch contours (PitchLabel/*.pv)
-are strictly absent from HSPE training, calibration, and model selection.
+are excluded from HSPE training and confidence calibration. Some clips informed v1.1 development.
 
 Evaluates trackers at fixed thresholds across four singing conditions:
   - clean:      isolated vocal channel (ch1)
@@ -62,7 +62,7 @@ def _align_to_grid(
     c_pred: np.ndarray,
     t_gt: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Nearest-neighbor alignment with edge extension (matches pitch-benchmark convention)."""
+    """Nearest-neighbor alignment with edge extension for this evaluation."""
     if len(t_pred) == 0:
         z = np.zeros(len(t_gt), dtype=np.float64)
         return z, z
@@ -496,9 +496,9 @@ def main() -> None:
     (args.out / "mir1k_results.json").write_text(json.dumps(payload, indent=2) + "\n")
 
     # Render clean Markdown summary
-    md = [f"# MIR-1K Independent Singing Confirmation ({n_clips} clips, {n_singers} singers)\n"]
+    md = [f"# MIR-1K Singing Evaluation ({n_clips} clips, {n_singers} singers)\n"]
     md.append(
-        "> **Zero-shot confirmation:** HSPE never saw MIR-1K vocals during training, calibration, or model selection. "
+        "> **Scope:** HSPE excludes MIR-1K vocals from training and calibration. The v1.1 stress test used a subset of these recordings during development. "
         "Note that RMVPE and PESTO (`mir-1k_g7`) were originally trained on MIR-1K; their scores here reflect in-domain training exposure.\n"
     )
     md.append("## Macro Average Across Conditions\n")

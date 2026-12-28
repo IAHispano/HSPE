@@ -247,6 +247,8 @@ class ChunkDataset(Dataset):
         fmax: float = 2134.0,
         pitch_shift_prob: float = 0.45,
         pitch_shift_range: Tuple[float, float] = (0.72, 1.42),
+        subharm_prob: float = 0.0,
+        period3_share: float = 0.5,
     ):
         self.datasets = list(datasets)
         self.pools = pools
@@ -257,6 +259,12 @@ class ChunkDataset(Dataset):
         self.fmax = float(fmax)
         self.pitch_shift_prob = float(pitch_shift_prob)
         self.pitch_shift_range = (float(pitch_shift_range[0]), float(pitch_shift_range[1]))
+        if not 0 <= subharm_prob <= 1:
+            raise ValueError("subharm_prob must be in [0, 1]")
+        if not 0 <= period3_share <= 1:
+            raise ValueError("period3_share must be in [0, 1]")
+        self.period3_share = float(period3_share)
+        self.subharm_prob = float(subharm_prob)
 
         self.chunk_samples = int(round(chunk_seconds * SAMPLE_RATE / self.hop)) * self.hop
         self.ctx_samples = int(round(ctx_seconds * SAMPLE_RATE / self.hop)) * self.hop
@@ -378,10 +386,16 @@ class ChunkDataset(Dataset):
         out = {
             "audio": audio,
             "pitch": pitch,
+            "pitch_full": np.nan_to_num(pitch_full, nan=0.0).astype(np.float32),
             "periodicity": voiced_full,
         }
         has_v = any_voiced(voiced_full)
-        out.update(draw_augmentation(self.pools, self.rooms, self.seed, (draw,), len(audio), has_v))
+        out.update(
+            draw_augmentation(
+                self.pools, self.rooms, self.seed, (draw,), len(audio), has_v,
+                subharm_prob=self.subharm_prob, period3_share=self.period3_share,
+            )
+        )
         return out
 
 
@@ -494,6 +508,8 @@ def build_loader(
     fmax: float = 2134.0,
     pitch_shift_prob: float = 0.45,
     epoch_samples: int | None = 16000,
+    subharm_prob: float = 0.0,
+    period3_share: float = 0.5,
 ) -> Tuple[DataLoader, CorpusMixSampler]:
     datasets = [d for d, _w in corpora]
     weights = [w for _d, w in corpora]
@@ -509,6 +525,8 @@ def build_loader(
         fmin=fmin,
         fmax=fmax,
         pitch_shift_prob=pitch_shift_prob,
+        subharm_prob=subharm_prob,
+        period3_share=period3_share,
     )
     sampler = CorpusMixSampler([len(d) for d in datasets], weights, seed=seed, epoch_samples=epoch_samples)
     kw = {"num_workers": workers}

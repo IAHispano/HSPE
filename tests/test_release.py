@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,45 @@ class ReleaseInterfaceTests(unittest.TestCase):
         np.testing.assert_allclose(t_stream, batch.timestamps, atol=1e-12)
         np.testing.assert_allclose(p_stream, batch.pitch_hz, rtol=1e-5, atol=1e-4)
         np.testing.assert_allclose(c_stream, batch.confidence, atol=1e-5)
+
+    def test_stateful_fast_resampling_and_reset(self):
+        detector = HSPE(self.realtime_onnx, threads=1)
+        self.assertTrue(detector.stateful)
+        stream = detector.stream()
+        for rate in (44100, 48000, 16000):
+            x = np.random.default_rng(rate).normal(0, .1, rate * 2 + 97).astype("float32")
+            parts = [stream.push(x[i:i+1001], rate) for i in range(0, len(x), 1001)]
+            self.assertLess(len(stream._buf), (stream.left_frames + 5) * 160)
+            self.assertEqual(stream._history.shape[1], stream.left_frames)
+            parts.append(stream.flush())
+            self.assertEqual(len(stream.flush().pitch_hz), 0)
+            batch = detector.detect(x, rate)
+            for attr in ("timestamps", "pitch_hz", "confidence"):
+                values = np.concatenate([getattr(part, attr) for part in parts])
+                np.testing.assert_allclose(values, getattr(batch, attr), rtol=1e-5, atol=1e-5)
+        stream.push(np.zeros(50, np.float32))
+        self.assertEqual(len(stream.flush().timestamps), 1)
+
+    @unittest.skipUnless(os.getenv("HSPE_TEST_FAST"), "Set HSPE_TEST_FAST to a trained Fast ONNX export")
+    def test_trained_fast_long_stream(self):
+        detector = HSPE(os.environ["HSPE_TEST_FAST"], threads=1)
+        self.assertTrue(detector.stateful)
+        # Exercise both streaming history trims and the 30-second batch boundary.
+        rate = 16000
+        t = np.arange(rate * 32 + 71) / rate
+        phase = np.cumsum(2 * np.pi * (220 + 70 * np.sin(t * 3)) / rate)
+        x = (.2 * np.sin(phase) + .1 * np.sin(2 * phase)).astype("float32")
+        x[rate:2 * rate] = np.random.default_rng(7).normal(0, .1, rate)
+        batch = detector.detect(x)
+        single, conf = detector._run_chunk(x, detector.model_fmin, detector.model_fmax)
+        np.testing.assert_allclose(batch.confidence, conf, atol=1e-5)
+        np.testing.assert_allclose(batch.pitch_hz, single, rtol=1e-5)
+        stream = detector.stream()
+        parts = [stream.push(x[i:i+1379]) for i in range(0, len(x), 1379)]
+        parts.append(stream.flush())
+        for attr in ("timestamps", "pitch_hz", "confidence"):
+            values = np.concatenate([getattr(part, attr) for part in parts])
+            np.testing.assert_allclose(values, getattr(batch, attr), rtol=1e-5, atol=1e-5)
 
     def test_fixed_split_loader_and_leak_detection(self):
         split_file = Path("runs/finals/split.json")

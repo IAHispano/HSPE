@@ -302,7 +302,7 @@ Across all 1,000 MIR-1K clips (19 unseen singers, frozen $\theta=0.50$), zero-sh
 (3)~\emph{Splits \& scope:} Singing and \texttt{SynthSing} are singer-/donor-disjoint while speech corpora remain recording-disjoint; HSPE is monophonic~\citep{bittner2022basicpitch} with octave-up risk $<60$\,Hz under $\ge 20$\,dB odd-harmonic loss.
 
 \textbf{Conclusion.}
-\textbf{HSPE} combines hop-aligned STFTs, zero-\texttt{atan2} phase coherence/IFD, exact harmonic--valley slicing, AVX2 \texttt{NCHWc}-ReLU TCN + GRU context, and Platt confidence in standalone 100\,Hz ONNX graphs. On \texttt{pitch-benchmark} v2.1, \textbf{HSPE} ($4.49$\,MB) reaches \textbf{0.8258} (\textbf{11--0--0}, $75.5\%$ $<10$\,c, $65.7\times$\,RT) and causal \textbf{HSPE-Fast} ($0.97$\,MB, $40$\,ms) ranks \textbf{\#2} at \textbf{0.8100} (\textbf{10--1--0}, \textbf{270.6$\times$\,RT}, $1.78\times$ faster than SwiftF0), available via PyPI (\texttt{hspe}) and \href{https://huggingface.co/IAHispano/HSPE}{\texttt{IAHispano/HSPE}}.
+\textbf{HSPE} combines hop-aligned STFTs, zero-\texttt{atan2} phase coherence/IFD, exact harmonic--valley slicing, AVX2 \texttt{NCHWc}-ReLU TCN + GRU context, and Platt confidence in standalone 100\,Hz ONNX graphs. On \texttt{pitch-benchmark} v2.1, \textbf{HSPE} ($4.49$\,MB) reaches \textbf{0.8258} (\textbf{11--0--0}, $75.5\%$ $<10$\,c, $65.7\times$\,RT) and causal \textbf{HSPE-Fast} ($0.97$\,MB, $40$\,ms) ranks \textbf{\#2} at \textbf{0.8100} (\textbf{10--1--0}, \textbf{270.6$\times$\,RT}, $1.78\times$ faster than SwiftF0), available via PyPI (\texttt{hspe}) and \href{https://huggingface.co/IAHispano/HSPE}{\texttt{IAHispano/HSPE}}; Appendix~\ref{app:v11} details the \texttt{v1.1.0} subharmonic-robustness and stateful-streaming release.
 
 \newpage
 {\footnotesize
@@ -310,6 +310,18 @@ Across all 1,000 MIR-1K clips (19 unseen singers, frozen $\theta=0.50$), zero-sh
 \interlinepenalty=10000
 \bibliographystyle{unsrtnat}
 \bibliography{references}
+}
+
+\appendix
+\section{v1.1.0 Release Addendum}
+\label{app:v11}
+{\footnotesize
+\noindent\textbf{Subharmonic vocal-roughness robustness.}
+Under faint period-2 ($f_0/2$) or period-3 ($f_0/3$) vocal roughness ($-16$ to $-22$\,dB sidebands), log-compressed harmonic-valley models can snap to $f_0/2$ or $f_0/3$. Release \texttt{v1.1.0} fine-tunes both checkpoints for 12 epochs with phase-locked period-2/3 modulation ($p=0.22$, equal split; \texttt{HSPE-Fast} distilled from the updated offline teacher, weight $0.35$), preserving the architecture, $10$\,ms hop, and $40$\,ms lookahead. On 50 MIR-1K vocals with simulated roughness, high-$F_0$ ($\ge 320$\,Hz, $4{,}743$ frames) $f_0/3$ drops fall from $72.09\%\to\mathbf{0.00\%}$ (\texttt{HSPE}) and $48.01\%\to\mathbf{1.41\%}$ (\texttt{HSPE-Fast}), and $-18$\,dB period-2 drops fall from $68.73\%\to\mathbf{0.21\%}$ and $66.24\%\to\mathbf{2.66\%}$. On \texttt{pitch-benchmark} v2.1 (90 cells, 20,000 paired draws), overall F1 is statistically unchanged: \texttt{HSPE} $0.8247$ ($\Delta=-0.11$\,pp, CI $[-0.42,+0.18]$; lag $2.43\to\mathbf{2.00}$\,ms; $65.4\times$\,RT) and \texttt{HSPE-Fast} $\mathbf{0.8116}$ ($\Delta=+0.16$\,pp, CI $[-0.05,+0.34]$; lag $10.23\to\mathbf{9.31}$\,ms; $268.0\times$\,RT). On all 1,000 MIR-1K clips ($\theta=0.50$), F1 is $0.9144$ ($+0.03$\,pp) and $\mathbf{0.8775}$ ($+0.13$\,pp, CI $[+0.04,+0.23]$). On held-out natural singing validation clips, GTSinger \texttt{Pharyngeal} ($33$ clips: $0.996\to 0.996$ / $0.994\to 0.995$) and VocalSet \texttt{lip\_trill} ($21$: $0.962\to 0.964$ / $0.962\to 0.960$) hold steady, while VocalSet \texttt{vocal\_fry} ($21$) trades $-0.85$/$-1.35$\,pp ($0.979\to 0.971$ / $0.976\to 0.962$).
+
+\vspace{2.5pt}
+\noindent\textbf{Stateful causal streaming (\texttt{HSPE-Fast}).}
+To avoid GRU resets on buffer trims, \texttt{v1.1.0} exports \texttt{hspe\_fast.onnx} ($0.97$\,MB, $0.0021$\,c diff) with an overridable \texttt{history} initializer ($[1,\text{committed},64]$, empty batch default) and \texttt{states} output ($[1,T,64]$), retaining $63$ committed frames while discarding lookahead states and preserving \texttt{soxr} state until \texttt{flush()}. On 10\,ms live chunks (10 MIR-1K vocals, $3{,}907$ frames, 1 Ryzen 5 5600 core), voicing mismatches vs.\ batch drop $22\to\mathbf{0}$ and CPU time drops $4.49\to\mathbf{2.63}$\,ms median ($2.68$\,ms p95, $0$ chunks $>10$\,ms). Across 50 MIR-1K vocals ($39{,}312$ frames, irregular chunks), streaming gives $\mathbf{0}$ voicing disagreements, $\mathbf{0}$ $>50$\,c pitch diffs, max confidence gap $1.25\times 10^{-6}$, bit-identical batch benchmark score ($\Delta=0.0$), and $264.9\times$\,RT batch speed. Versioned weights live under \texttt{v1.1.0/} on Hugging Face, preserving root \texttt{v1.0.0} weights.
 }
 
 \end{document}

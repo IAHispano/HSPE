@@ -21,6 +21,7 @@ FMAX = 2134.0
 SILENCE_PEAK = 1e-3
 
 DEFAULT_HF_REPO = "IAHispano/HSPE"
+WEIGHTS_DIR = "v1.1.0"
 MODEL_VARIANTS = {
     "offline": "hspe_offline.onnx",
     "fast": "hspe_fast.onnx",
@@ -53,7 +54,11 @@ def resolve_model_path(
                 f"Model variant {raw!r} requires `huggingface-hub` to auto-download from {repo_id}. "
                 "Install it with `pip install huggingface-hub` or pass a local .onnx path."
             ) from exc
-        return hf_hub_download(repo_id=repo_id, filename=MODEL_VARIANTS[key], cache_dir=cache_dir)
+        # Preserve the original flat layout for third-party repositories.
+        filename = MODEL_VARIANTS[key]
+        if repo_id == DEFAULT_HF_REPO:
+            filename = f"{WEIGHTS_DIR}/{filename}"
+        return hf_hub_download(repo_id=repo_id, filename=filename, cache_dir=cache_dir)
     raise FileNotFoundError(
         f"HSPE ONNX model not found: {raw!r}. Pass a valid .onnx path or one of: 'offline', 'fast'."
     )
@@ -131,26 +136,38 @@ class HSPEPredictor:
         self.model_fmax = float(meta.get("fmax", FMAX))
         self.causal = meta.get("causal", "False").lower() == "true"
 
+        self.stream_left = int(meta.get("stream_left_frames", REALTIME_LEFT_FRAMES))
+        self.stateful = self.causal and any(
+            x.name == "history" for x in self.session.get_overridable_initializers()
+        )
+
     def _run_chunk(self, audio: np.ndarray, fmin: float, fmax: float) -> Tuple[np.ndarray, np.ndarray]:
+        pitch, conf, _ = self._infer(audio, fmin, fmax)
+        return pitch, conf
+
+    def _infer(self, audio, fmin, fmax, *, history=None, save_state=False):
         # Offline phase differences need two frames even for sub-hop inputs.
         frames = max(1, len(audio) // self.hop)
         if len(audio) < 2 * self.hop:
             audio = np.pad(audio, (0, 2 * self.hop - len(audio)))
-        pitch, conf = self.session.run(
-            ["pitch", "confidence"],
-            {
-                "audio": audio[None, :],
-                "fmin": np.asarray(fmin, dtype=np.float32),
-                "fmax": np.asarray(fmax, dtype=np.float32),
-            },
-        )
+        inputs = {
+            "audio": audio[None, :],
+            "fmin": np.asarray(fmin, dtype=np.float32),
+            "fmax": np.asarray(fmax, dtype=np.float32),
+        }
+        if history is not None:
+            inputs["history"] = history
+        names = ["pitch", "confidence"]
+        if save_state and self.stateful:
+            names.append("states")
+        pitch, conf, *states = self.session.run(names, inputs)
         pitch = np.asarray(pitch[0, :frames], dtype=np.float64)
         conf = np.asarray(conf[0, :frames], dtype=np.float64)
         n = len(conf)
         if n > 0 and len(audio) >= n * self.hop:
             hops = audio[: n * self.hop].reshape(n, self.hop)
             conf[np.abs(hops).max(axis=1) < SILENCE_PEAK] = 0.0
-        return pitch, conf
+        return pitch, conf, states[0] if states else None
 
     def detect(
         self,
@@ -184,14 +201,19 @@ class HSPEPredictor:
         if n <= OFFLINE_WINDOW_FRAMES:
             pitch, conf = self._run_chunk(sig, lo, hi)
         else:
-            left_pad = REALTIME_LEFT_FRAMES if self.causal else OFFLINE_LEFT_FRAMES
+            left_pad = self.stream_left if self.causal else OFFLINE_LEFT_FRAMES
             right_pad = REALTIME_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
             p_parts, c_parts = [], []
+            history = None
             for start in range(0, n, OFFLINE_WINDOW_FRAMES):
                 end = min(start + OFFLINE_WINDOW_FRAMES, n)
                 l = max(0, start - left_pad)
                 r = min(len(sig), (end + right_pad) * self.hop) if end < n else len(sig)
-                pw, cw = self._run_chunk(sig[l * self.hop : r], lo, hi)
+                pw, cw, states = self._infer(
+                    sig[l * self.hop : r], lo, hi, history=history, save_state=end < n
+                )
+                if states is not None:
+                    history = states[:, max(0, end - left_pad) - l : end - l].copy()
                 p_parts.append(pw[start - l : end - l])
                 c_parts.append(cw[start - l : end - l])
             pitch = np.concatenate(p_parts)
@@ -268,6 +290,8 @@ class HSPEPredictor:
 class HSPEStream:
     """Stateful chunked streaming pitch tracker with exact bounded lookahead.
 
+    Stateful Fast exports retain the GRU output for committed context frames.
+    Legacy graphs without state I/O restart recurrence after each history trim.
     In causal mode (`tcn_realtime`): lookahead = 40 ms (4 frames @ 10 ms).
     In offline mode (`tcn_offline`): lookahead = 600 ms (60 frames @ 10 ms).
     """
@@ -281,21 +305,32 @@ class HSPEStream:
         self.predictor = predictor
         self.fmin = max(predictor.model_fmin, float(fmin)) if fmin is not None else predictor.model_fmin
         self.fmax = min(predictor.model_fmax, float(fmax)) if fmax is not None else predictor.model_fmax
+        if self.fmax <= self.fmin:
+            self.fmin, self.fmax = predictor.model_fmin, predictor.model_fmax
         self.hop = predictor.hop
         self.sr = predictor.sample_rate
-        self.left_frames = REALTIME_LEFT_FRAMES if predictor.causal else OFFLINE_LEFT_FRAMES
+        self.left_frames = predictor.stream_left if predictor.causal else OFFLINE_LEFT_FRAMES
         self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else OFFLINE_RIGHT_FRAMES
 
         self._buf = np.zeros(0, dtype=np.float32)
         self._buf_start_frame = 0
         self._emitted_frames = 0
+        self._history = None
+        self._input_rate = None
+        self._resampler = None
 
     def push(self, chunk: np.ndarray, sample_rate: int = SAMPLE_RATE) -> PitchResult:
         sig = _to_mono_float32(chunk)
-        if sample_rate != self.sr:
-            import soxr
+        if sig.size:
+            if self._input_rate is not None and sample_rate != self._input_rate:
+                raise ValueError("Flush the stream before changing the sample rate")
+            if sample_rate != self.sr:
+                import soxr
 
-            sig = soxr.resample(sig, sample_rate, self.sr).astype(np.float32)
+                if self._resampler is None:
+                    self._resampler = soxr.ResampleStream(sample_rate, self.sr, 1, dtype="float32")
+                sig = self._resampler.resample_chunk(sig)
+            self._input_rate = sample_rate
         if sig.size == 0:
             z = np.zeros(0, dtype=np.float64)
             return PitchResult(z, z, z)
@@ -307,7 +342,9 @@ class HSPEStream:
             z = np.zeros(0, dtype=np.float64)
             return PitchResult(z, z, z)
 
-        pitch, conf = self.predictor._run_chunk(self._buf, self.fmin, self.fmax)
+        pitch, conf, states = self.predictor._infer(
+            self._buf, self.fmin, self.fmax, history=self._history, save_state=True
+        )
         rel_start = self._emitted_frames - self._buf_start_frame
         rel_end = final_end - self._buf_start_frame
         p_out = pitch[rel_start:rel_end]
@@ -318,6 +355,9 @@ class HSPEStream:
         # Trim history beyond left_frames
         keep_from_frame = max(self._buf_start_frame, self._emitted_frames - self.left_frames)
         drop_frames = keep_from_frame - self._buf_start_frame
+        if states is not None:
+            # Never commit the lookahead tail. Its features still depend on future audio.
+            self._history = states[:, drop_frames:rel_end].copy()
         if drop_frames > 0:
             self._buf = self._buf[drop_frames * self.hop :]
             self._buf_start_frame = keep_from_frame
@@ -325,20 +365,23 @@ class HSPEStream:
         return PitchResult(timestamps=t_out, pitch_hz=p_out, confidence=c_out)
 
     def flush(self) -> PitchResult:
-        total_avail = self._buf_start_frame + len(self._buf) // self.hop
-        if total_avail <= self._emitted_frames:
-            z = np.zeros(0, dtype=np.float64)
-            return PitchResult(z, z, z)
-        pitch, conf = self.predictor._run_chunk(self._buf, self.fmin, self.fmax)
-        rel_start = self._emitted_frames - self._buf_start_frame
-        p_out = pitch[rel_start:]
-        c_out = conf[rel_start:]
-        t_out = np.arange(self._emitted_frames, self._emitted_frames + len(p_out), dtype=np.float64) * (
-            self.hop / float(self.sr)
-        )
-        self._emitted_frames += len(p_out)
-        self._buf = np.zeros(0, dtype=np.float32)
-        return PitchResult(timestamps=t_out, pitch_hz=p_out, confidence=c_out)
+        """Emit the remaining audio and reset all per-stream state for reuse."""
+        if self._resampler is not None:
+            tail = self._resampler.resample_chunk(np.empty(0, dtype=np.float32), last=True)
+            self._buf = np.concatenate((self._buf, tail))
+        start = self._emitted_frames - self._buf_start_frame
+        if self._buf.size and (not self._emitted_frames or len(self._buf) // self.hop > start):
+            pitch, conf, _ = self.predictor._infer(
+                self._buf, self.fmin, self.fmax, history=self._history
+            )
+            p_out, c_out = pitch[start:], conf[start:]
+        else:
+            p_out = c_out = np.empty(0, dtype=np.float64)
+        times = (self._emitted_frames + np.arange(len(p_out))) * (self.hop / self.sr)
+        self._buf = np.empty(0, dtype=np.float32)
+        self._buf_start_frame = self._emitted_frames = 0
+        self._history = self._resampler = self._input_rate = None
+        return PitchResult(times, p_out, c_out)
 
 
 # Primary standalone alias

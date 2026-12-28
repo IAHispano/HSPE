@@ -1,0 +1,29 @@
+{
+  "runs/v1_1_fast/model.onnx": {
+    "frames": 3907,
+    "voicing_disagreements": 22,
+    "voiced_errors": 0,
+    "median_ms": 4.489087001275038,
+    "p95_ms": 4.580183652433334,
+    "p99_ms": 4.810568622997377,
+    "late": 0
+  },
+  "runs/stream/base/model.onnx": {
+    "frames": 3907,
+    "voicing_disagreements": 0,
+    "voiced_errors": 0,
+    "median_ms": 2.6291614994988777,
+    "p95_ms": 2.6766510021843715,
+    "p99_ms": 2.717050925057265,
+    "late": 0
+  },
+  "runs/stream/half/model.onnx": {
+    "frames": 3907,
+    "voicing_disagreements": 0,
+    "voiced_errors": 0,
+    "median_ms": 2.648708501510555,
+    "p95_ms": 2.6913584988506045,
+    "p99_ms": 2.712783601382398,
+    "late": 0
+  }
+}

@@ -1,5 +1,21 @@
 # HSPE Model Card
 
+## Current release · v1.1.0
+
+Pretrained v1.1.0 weights live in the [versioned `v1.1.0/` directory](https://huggingface.co/IAHispano/HSPE/tree/main/v1.1.0) under the same research and non-commercial evaluation restrictions as v1.0.0 (root v1.0.0 weights remain untouched for backwards compatibility). See [paper/v1.1.0/README.md](https://github.com/IAHispano/HSPE/blob/main/paper/v1.1.0/README.md) and Appendix A of [hspe_paper.pdf](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for full metrics, natural-vocal caveats, and checksums.
+
+| Artifact (`v1.1.0/`) | Model | Mode | Params | ONNX Size | Pitch F1 (v2.1) | MIR-1K F1 | Chirp Lag | 1-Core CPU Speed |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `v1.1.0/hspe_offline.onnx` | **HSPE** | Offline noncausal (`tcn_bigru`) | 585,955 | 4.49 MB | **0.8247** (`−0.11 pp` vs v1.0) | **0.9144** | **2.00 ms** | **65.4× RT** |
+| `v1.1.0/hspe_fast.onnx` | **HSPE-Fast** | Stateful causal (`40 ms` lookahead, 9/9 fused) | 122,787 | **0.97 MB** | **0.8116** (`+0.16 pp` vs v1.0) | **0.8775** | **9.31 ms** | **268.0× RT** (`264.9×` stateful retest) |
+
+- **Subharmonic roughness robustness:** Phase-locked period-2/3 modulation fine-tuning cuts simulated high-F0 `f0/3` errors from `72.09% → 0.00%` (`HSPE`) and `48.01% → 1.41%` (`HSPE-Fast`), with a reported trade-off on held-out natural VocalSet `vocal_fry` (`0.9794 → 0.9709` / `0.9760 → 0.9625`).
+- **Stateful causal streaming (`HSPE-Fast`):** Exposes an overridable `history` initializer (`[1, committed, 64]`, empty default for batch calls) and a `states` output (`[1, frames, 64]`), eliminating live voicing mismatches (`22 → 0` across 3,907 10 ms frames at `2.63 ms` median / `2.68 ms` p95 per chunk; `0 / 39,312` across 50 MIR-1K vocals with irregular chunks, max confidence gap `1.25×10⁻⁶`). Direct ONNX Runtime batch consumers should request `["pitch", "confidence"]` by name.
+
+---
+
+## Original release · v1.0.0
+
 **HSPE (Harmonic-Spectral Pitch Estimation)** is a standalone, self-contained 100 Hz (`hop = 160` @ `16 kHz` = `10 ms`) neural fundamental frequency ($F_0$) and voicing-confidence estimator covering six full octaves (`32.7–2134 Hz`, C1–C7+).
 
 ---

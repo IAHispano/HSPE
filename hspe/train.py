@@ -450,6 +450,10 @@ def main():
     parser.add_argument("--ctx-seconds", type=float, default=2.0)
     parser.add_argument("--margin-seconds", type=float, default=None)
     parser.add_argument("--pitch-shift-prob", type=float, default=0.45)
+    parser.add_argument("--subharm-prob", type=float, default=0.0,
+                        help="Probability of phase-locked period-2/3 vocal subharmonic roughness augmentation")
+    parser.add_argument("--period3-share", type=float, default=0.5,
+                        help="Fraction of rough examples with period tripling instead of doubling")
     parser.add_argument("--fine-cents-weight", type=float, default=0.35)
     parser.add_argument("--velocity-weight", type=float, default=0.15)
     parser.add_argument("--voicing-weight", type=float, default=0.25)
@@ -541,6 +545,8 @@ def main():
         fmin=cfg.fmin,
         fmax=cfg.fmax_pitch,
         pitch_shift_prob=args.pitch_shift_prob,
+        subharm_prob=args.subharm_prob,
+        period3_share=args.period3_share,
         epoch_samples=args.batch_size * 2 if args.dry_run else args.epoch_samples,
     )
 
@@ -586,6 +592,10 @@ def main():
         omit.add("eval_seed")
     if not args.cold_start_prob:
         omit.add("cold_start_prob")
+    if args.period3_share == 0.5:
+        omit.add("period3_share")
+    if not args.subharm_prob:
+        omit.add("subharm_prob")
     if not experiment:
         omit.update(("init_weights", "clean_teacher", "teacher_weight"))
     calib_eval_seed = args.seed if args.eval_seed is None else args.eval_seed

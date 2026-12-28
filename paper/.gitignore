@@ -11,6 +11,11 @@
 !/release/*.json
 !/release/*.csv
 !/release/SHA256SUMS
+!/v1.1.0/
+/v1.1.0/*
+!/v1.1.0/*.md
+!/v1.1.0/*.json
+!/v1.1.0/SHA256SUMS
 !/manuscript/
 /manuscript/*
 !/manuscript/hspe_paper.tex

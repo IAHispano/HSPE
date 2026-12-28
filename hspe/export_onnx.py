@@ -227,14 +227,22 @@ class ExportBiGRU(nn.Module):
         self.channels = src.channels
         self.pooled_f = src.pooled_f
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, history=None):
         B, C, F_len, T = x.shape
         d = self.down(x)
         seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
-        out = recurrent_context(self.gru, seq, self.symmetric)
+        if history is None:
+            out = recurrent_context(self.gru, seq, self.symmetric)
+        else:
+            # One forward GRU layer. Reuse committed outputs for the overlapping
+            # convolution context, and resume at the last committed hidden state.
+            initial = torch.cat((seq.new_zeros((1, 1, self.gru.hidden_size)), history), dim=1)
+            fresh, _ = self.gru(seq[:, history.shape[1]:], initial[:, -1:])
+            out = torch.cat((history, fresh), dim=1)
+        states = out
         out = self.proj(out).reshape(B, T, self.channels, self.pooled_f).permute(0, 2, 3, 1)
         up = F.interpolate(out, size=(F_len, T), mode="bilinear", align_corners=False)
-        return F.relu(x + self.bn(up))
+        return F.relu(x + self.bn(up)), states
 
 
 class ExportHSPEONNX(nn.Module):
@@ -332,8 +340,8 @@ class ExportHSPEONNX(nn.Module):
         return torch.cat([xp[:, :, s : s + P, :] for s in starts], dim=1)
 
     def forward(
-        self, audio: torch.Tensor, fmin: torch.Tensor, fmax: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        self, audio: torch.Tensor, fmin: torch.Tensor, fmax: torch.Tensor, history=None
+    ):
         n_frames = audio.shape[-1] // self.hop_size
         norm_mags = []
         phase_feats = []
@@ -396,7 +404,7 @@ class ExportHSPEONNX(nn.Module):
         for blk in self.blocks:
             h = blk(h)
         if self.bigru is not None:
-            h = self.bigru(h)
+            h, states = self.bigru(h, history)
 
         h = F.relu(self.proj_dw(F.relu(self.proj_pw(h))))[:, :, : self.n_pitch, :]
         z_map = self.pitch_head(h).squeeze(1)
@@ -434,6 +442,8 @@ class ExportHSPEONNX(nn.Module):
         weights = F.softmax(local_z, dim=-1)
         local_lc = self.log_pitch_centers[pos.clamp(0, self.n_pitch - 1)]
         pitch_hz = torch.exp((weights * local_lc).sum(dim=-1))
+        if history is not None:
+            return pitch_hz, conf, states
         return pitch_hz, conf
 
 
@@ -554,6 +564,7 @@ def export_model_to_onnx(
 
     out_onnx.parent.mkdir(parents=True, exist_ok=True)
     use_dynamo = model.bigru is None
+    stateful = model.cfg.causal and model.bigru is not None
     with torch.no_grad():
         if use_dynamo:
             dynamic_shapes = {
@@ -573,19 +584,27 @@ def export_model_to_onnx(
                 external_data=False,
             )
         else:
-            # Legacy exporter natively emits standard ONNX GRU op for bidirectional GRU
+            # The legacy exporter emits a standard ONNX GRU.
+            args = (sample_audio, fmin, fmax)
+            inputs = ["audio", "fmin", "fmax"]
+            outputs = ["pitch", "confidence"]
+            axes = {"audio": {1: "samples"}, "pitch": {1: "frames"}, "confidence": {1: "frames"}}
+            if stateful:
+                args += (torch.zeros(1, 2, model.cfg.bigru_hidden),)
+                inputs.append("history")
+                outputs.append("states")
+                axes.update(history={1: "committed"}, states={1: "frames"})
             torch.onnx.export(
-                wrapper,
-                (sample_audio, fmin, fmax),
-                str(out_onnx),
-                input_names=["audio", "fmin", "fmax"],
-                output_names=["pitch", "confidence"],
-                opset_version=18,
-                dynamo=False,
-                dynamic_axes={"audio": {1: "samples"}, "pitch": {1: "frames"}, "confidence": {1: "frames"}},
+                wrapper, args, str(out_onnx), input_names=inputs, output_names=outputs,
+                opset_version=18, dynamo=False, dynamic_axes=axes,
             )
 
     om = onnx.load(str(out_onnx))
+    if stateful:
+        # Batch callers may omit history. ORT exposes this as an overridable initializer.
+        empty = np.empty((1, 0, model.cfg.bigru_hidden), dtype=np.float32)
+        om.graph.initializer.append(onnx.numpy_helper.from_array(empty, "history"))
+        onnx.checker.check_model(om)
     n_pads_fused = fuse_causal_pads_into_convs(om)
     meta = {
         "sample_rate": str(model.cfg.sample_rate),
@@ -598,6 +617,11 @@ def export_model_to_onnx(
         "bpo": str(model.cfg.bpo),
         "pads_fused": str(n_pads_fused),
     }
+    if stateful:
+        # Cached GRU activations cover all older context. Retain the temporal
+        # convolution span, the centered analysis window and one phase frame.
+        left, _ = model.receptive_field_frames()
+        meta["stream_left_frames"] = str(left + max(model.cfg.windows) // (2 * model.cfg.hop_size) + 1)
     for k, v in meta.items():
         p = om.metadata_props.add()
         p.key = k

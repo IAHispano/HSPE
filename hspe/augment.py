@@ -39,7 +39,8 @@ STAGE_ORDER = ("scene", "room", "mic", "level")
     SALT_BN_RECAL,
     SALT_CALIB,
     SALT_PSHIFT,
-) = range(13)
+    SALT_SUBHARM,
+) = range(14)
 
 # Full factorial + clean coverage with extra weight on hard reverb & scene+room conditions!
 PATTERNS = (
@@ -115,7 +116,16 @@ def stage_rng(seed: int, key: Sequence[int], salt: int) -> np.random.Generator:
     return np.random.default_rng(item_seed(seed, salt, *key))
 
 
-def draw_augmentation(pools, rooms, seed: int, key: Sequence[int], n: int, has_voice: bool) -> Dict:
+def draw_augmentation(
+    pools,
+    rooms,
+    seed: int,
+    key: Sequence[int],
+    n: int,
+    has_voice: bool,
+    subharm_prob: float = 0.0,
+    period3_share: float = 0.5,
+) -> Dict:
     rng = stage_rng(seed, key, SALT_PATTERN)
     pat_idx = int(rng.choice(len(PATTERNS), p=PATTERN_PROBS))
     pattern = PATTERN_NAMES[pat_idx]
@@ -175,6 +185,28 @@ def draw_augmentation(pools, rooms, seed: int, key: Sequence[int], n: int, has_v
     if "level" in stages:
         level_dbfs = float(stage_rng(seed, key, SALT_LEVEL).uniform(*LEVEL_PEAK_DBFS_RANGE))
 
+    subharm_k = 2
+    subharm_depth = 0.0
+    subharm_r2 = 0.0
+    subharm_tone = 0.0
+    subharm_phase = 0.0
+    subharm_start = 0.0
+    subharm_end = 1.0
+    if subharm_prob > 0.0 and has_voice:
+        srng = stage_rng(seed, key, SALT_SUBHARM)
+        if srng.random() < subharm_prob:
+            subharm_k = 2 if srng.random() < 1.0 - period3_share else 3
+            subharm_depth = float(np.exp(srng.uniform(math.log(0.06), math.log(0.36))))
+            if subharm_k == 3 and srng.random() < 0.55:
+                subharm_r2 = float(srng.uniform(0.20, 0.75))
+            if srng.random() < 0.35:
+                subharm_tone = float(np.exp(srng.uniform(math.log(0.015), math.log(0.08))))
+            subharm_phase = float(srng.uniform(0.0, 2.0 * math.pi))
+            if srng.random() < 0.50:
+                span = float(srng.uniform(0.25, 0.75))
+                subharm_start = float(srng.uniform(0.0, 1.0 - span))
+                subharm_end = subharm_start + span
+
     return {
         "stage_on": np.array([int(s in stages) for s in STAGE_ORDER], np.int64),
         "has_voice": np.int64(int(has_voice)),
@@ -193,6 +225,13 @@ def draw_augmentation(pools, rooms, seed: int, key: Sequence[int], n: int, has_v
         "sat_drive": np.float32(sat_drive),
         "codec": np.int64(codec),
         "level_dbfs": np.float32(level_dbfs),
+        "subharm_k": np.int64(subharm_k),
+        "subharm_depth": np.float32(subharm_depth),
+        "subharm_r2": np.float32(subharm_r2),
+        "subharm_tone": np.float32(subharm_tone),
+        "subharm_phase": np.float32(subharm_phase),
+        "subharm_start": np.float32(subharm_start),
+        "subharm_end": np.float32(subharm_end),
     }
 
 
@@ -298,6 +337,82 @@ def convolve_aligned(sig: torch.Tensor, h: torch.Tensor, p: torch.Tensor, L: int
     return torch.gather(y, -1, idx)
 
 
+def _sample_pitch(frames: torch.Tensor, length: int, hop: int) -> torch.Tensor:
+    """Frame i is measured at sample i * hop. Hold the final value to the end."""
+    index = torch.arange(length, device=frames.device)
+    left = (index // hop).clamp_max(frames.shape[-1] - 1)
+    right = (left + 1).clamp_max(frames.shape[-1] - 1)
+    return torch.lerp(frames[:, left], frames[:, right], (index % hop).float() / hop)
+
+
+def apply_subharmonic_roughness(
+    target: torch.Tensor,
+    batch: Dict[str, torch.Tensor],
+    ctx: int,
+    hop_size: int = DEFAULT_HOP_SIZE,
+) -> torch.Tensor:
+    """Apply phase-locked period-2 / period-3 vocal subharmonic roughness on GPU.
+
+    Simulates vocal roughness / period-doubling / period-tripling (weak sidebands at
+    (n +/- 1/k) * f0 and optional faint f0/k undertone) while preserving perceptual pitch f0.
+    """
+    depth = batch.get("subharm_depth")
+    pitch_full = batch.get("pitch_full")
+    if depth is None or pitch_full is None:
+        return target
+    rows = torch.nonzero(depth > 0.0, as_tuple=False).squeeze(-1)
+    if not rows.numel():
+        return target
+
+    sr = float(SAMPLE_RATE)
+    x_out = target[rows, ctx:]  # [R, L_out]
+    R, L_out = x_out.shape
+    if L_out <= 0:
+        return target
+
+    f0_frames = torch.nan_to_num(pitch_full[rows].float(), nan=0.0).clamp_min(0.0)
+    f0_s = _sample_pitch(f0_frames, L_out, hop_size)
+
+    k = batch["subharm_k"][rows].float().unsqueeze(-1).clamp_min(2.0)  # [R, 1]
+    d = depth[rows].float().unsqueeze(-1)
+    r2 = batch["subharm_r2"][rows].float().unsqueeze(-1)
+    tone = batch["subharm_tone"][rows].float().unsqueeze(-1)
+    phase0 = batch["subharm_phase"][rows].double().unsqueeze(-1)
+    s0 = batch["subharm_start"][rows].float().unsqueeze(-1)
+    s1 = batch["subharm_end"][rows].float().unsqueeze(-1)
+
+    # Only modulate where f0/k lies within the audible pitch grid (>= C1)
+    voiced = f0_s >= (32.7 * k)
+    # Integrate phase in float64 to avoid precision drift over multi-second chunks
+    dphi = (2.0 * math.pi / sr) * (f0_s.double() / k.double())
+    phi = (phase0 + torch.cumsum(dphi, dim=-1)).float()
+
+    # Smooth burst gate with 30 ms raised-cosine edges
+    t_norm = torch.linspace(0.0, 1.0, L_out, device=target.device, dtype=torch.float32).unsqueeze(0)
+    ramp = max(1e-3, 480.0 / float(L_out))
+    rise = ((t_norm - s0) / ramp).clamp(0.0, 1.0)
+    fall = ((s1 - t_norm) / ramp).clamp(0.0, 1.0)
+    gate = 0.5 - 0.5 * torch.cos(math.pi * torch.minimum(rise, fall))
+    env = gate * voiced.float()
+
+    mod = 1.0 + env * d * (torch.cos(phi) + r2 * torch.cos(2.0 * phi))
+    y_out = x_out * mod
+
+    if (tone > 0.0).any():
+        v_mask = voiced.float()
+        v_rms = torch.sqrt(
+            (x_out.pow(2) * v_mask).sum(dim=-1, keepdim=True) / v_mask.sum(dim=-1, keepdim=True).clamp_min(1.0)
+            + POWER_FLOOR
+        )
+        sub_sig = torch.sin(phi) + 0.5 * r2 * torch.sin(2.0 * phi)
+        y_out = y_out + env * tone * v_rms * sub_sig
+
+    y_out = match_level(y_out, x_out, 0)
+    out = target.clone()
+    out[rows, ctx:] = y_out
+    return out
+
+
 def render(batch: Dict[str, torch.Tensor], ctx: int, hop_size: int = DEFAULT_HOP_SIZE) -> torch.Tensor:
     """Render acoustic degradations on GPU in float32, returning [B, T - ctx]."""
     sr = SAMPLE_RATE
@@ -310,7 +425,7 @@ def render(batch: Dict[str, torch.Tensor], ctx: int, hop_size: int = DEFAULT_HOP
         return torch.nonzero(stage_on[:, STAGE_ORDER.index(stage)].bool(), as_tuple=False).squeeze(-1)
 
     scene_rows, mic_rows, room_rows = rows_of("scene"), rows_of("mic"), rows_of("room")
-    target = audio
+    target = apply_subharmonic_roughness(audio, batch, C, hop_size)
     parts = torch.zeros(B, SOURCE_SLOTS, T, device=audio.device)
 
     if scene_rows.numel():
