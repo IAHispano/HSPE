@@ -1,0 +1,51 @@
+{
+  "version": "2.0.0",
+  "offline": {
+    "source_run": "v2_clean_flagship_65ep",
+    "preset": "v2_clean_flagship",
+    "onnx_file": "hspe_offline.onnx",
+    "onnx_bytes": 6579774,
+    "onnx_sha256": "c410a98ca3c3033c20bd26c0123ffdba8fd5822110b30a48f257aad4f4de357a",
+    "weights_file": "hspe_offline.pt",
+    "weights_sha256": "56191ee35aacd191843c30b5bd7d860fc4e622cf9e9ba8070c5c2eb57c4adffb",
+    "params": 1115227,
+    "max_pitch_err_cents": 0.0021,
+    "max_conf_err": 0.0,
+    "runtime_check": {
+      "causal": false,
+      "stateful": false,
+      "tone_440_median_hz": 439.7209,
+      "tone_440_err_cents": 1.0986,
+      "tone_440_median_conf": 0.9992,
+      "gain_minus40db_max_pitch_diff_cents": 0.0108,
+      "gain_minus40db_max_conf_diff": 6.4e-05
+    }
+  },
+  "fast": {
+    "source_run": "hspe_v2_fast_100ep",
+    "preset": "hspe_v2_fast",
+    "onnx_file": "hspe_fast.onnx",
+    "onnx_bytes": 961326,
+    "onnx_sha256": "690cbbdd7637d8b26ae25842798fde17656f6ab28206709370decc91c3161632",
+    "weights_file": "hspe_fast.pt",
+    "weights_sha256": "64d9b76533358dfa9bbf8b9d67c80100b9a365c74bd2a7f2fe10957e45c73096",
+    "params": 122395,
+    "max_pitch_err_cents": 0.0022,
+    "max_conf_err": 0.0,
+    "stream_left_frames": 151,
+    "runtime_check": {
+      "causal": true,
+      "stateful": true,
+      "tone_440_median_hz": 440.2126,
+      "tone_440_err_cents": 0.8364,
+      "tone_440_median_conf": 0.9976,
+      "gain_minus40db_max_pitch_diff_cents": 0.0148,
+      "gain_minus40db_max_conf_diff": 0.000832,
+      "mir1k_50clip_frames": 39312,
+      "mir1k_50clip_voiced_disagreements": 0,
+      "mir1k_50clip_pitch_diffs_gt_50c": 0,
+      "mir1k_50clip_max_conf_gap": 1.430511474609375e-06,
+      "stream_10ms_push_p95_ms": 5.456
+    }
+  }
+}

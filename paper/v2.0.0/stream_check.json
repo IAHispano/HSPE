@@ -1,0 +1,10 @@
+{
+  "clips": 50,
+  "frames": 39312,
+  "voiced_disagreements": 0,
+  "raw_pitch_differences_gt_50c": 0,
+  "voiced_pitch_differences_gt_50c": 0,
+  "max_confidence_gap": 1.430511474609375e-06,
+  "push_p95_ms": 5.456119013251737,
+  "push_realtime_multiplier": 10.327948478079467
+}

@@ -125,6 +125,12 @@ def draw_augmentation(
     has_voice: bool,
     subharm_prob: float = 0.0,
     period3_share: float = 0.5,
+    subharm_min_f0_k2: float = 0.0,
+    subharm_min_f0_k3: float = 0.0,
+    subharm_max_depth: float = 0.36,
+    subharm_max_tone: float = 0.08,
+    musdb_boost_prob: float = 0.0,
+    gain_swell_prob: float = 0.0,
 ) -> Dict:
     rng = stage_rng(seed, key, SALT_PATTERN)
     pat_idx = int(rng.choice(len(PATTERNS), p=PATTERN_PROBS))
@@ -143,8 +149,13 @@ def draw_augmentation(
         rng = stage_rng(seed, key, SALT_SCENE)
         n_sources = 1 + int(rng.integers(SOURCE_SLOTS))
         usable = [p for p in pools if has_voice or p.label_safe]
+        musdb_pools = [p for p in usable if getattr(p, "name", "") == "musdb" or getattr(p, "kind", "") == "stems"]
+        force_musdb = bool(has_voice and musdb_pools and musdb_boost_prob > 0.0 and rng.random() < musdb_boost_prob)
         for j in range(n_sources):
-            pool = usable[int(rng.integers(len(usable)))]
+            if force_musdb and j == 0:
+                pool = musdb_pools[0]
+            else:
+                pool = usable[int(rng.integers(len(usable)))]
             src_point[j] = pool.point
             if pool.kind == "colored":
                 src_kind[j] = SRC_COLORED
@@ -155,7 +166,7 @@ def draw_augmentation(
                 src_kind[j] = SRC_POOL
                 seg[j] = pool.draw_window(n, rng)
             if has_voice:
-                sir_db[j] = float(rng.uniform(*SIR_DB_RANGE))
+                sir_db[j] = float(rng.uniform(-3.0, 12.0) if (force_musdb and j == 0) else rng.uniform(*SIR_DB_RANGE))
             else:
                 voiceless_dbfs[j] = float(rng.uniform(*VOICELESS_RMS_DBFS_RANGE))
 
@@ -192,20 +203,31 @@ def draw_augmentation(
     subharm_phase = 0.0
     subharm_start = 0.0
     subharm_end = 1.0
+    subharm_min_f0 = 0.0
     if subharm_prob > 0.0 and has_voice:
         srng = stage_rng(seed, key, SALT_SUBHARM)
         if srng.random() < subharm_prob:
             subharm_k = 2 if srng.random() < 1.0 - period3_share else 3
-            subharm_depth = float(np.exp(srng.uniform(math.log(0.06), math.log(0.36))))
+            subharm_min_f0 = float(subharm_min_f0_k2 if subharm_k == 2 else subharm_min_f0_k3)
+            max_d = max(0.061, float(subharm_max_depth))
+            subharm_depth = float(np.exp(srng.uniform(math.log(0.06), math.log(max_d))))
             if subharm_k == 3 and srng.random() < 0.55:
                 subharm_r2 = float(srng.uniform(0.20, 0.75))
-            if srng.random() < 0.35:
-                subharm_tone = float(np.exp(srng.uniform(math.log(0.015), math.log(0.08))))
+            if subharm_max_tone > 0.01 and srng.random() < 0.35:
+                subharm_tone = float(np.exp(srng.uniform(math.log(0.01), math.log(float(subharm_max_tone)))))
             subharm_phase = float(srng.uniform(0.0, 2.0 * math.pi))
             if srng.random() < 0.50:
                 span = float(srng.uniform(0.25, 0.75))
                 subharm_start = float(srng.uniform(0.0, 1.0 - span))
                 subharm_end = subharm_start + span
+
+    gain_swell_db = 0.0
+    gain_swell_phase = 0.0
+    if gain_swell_prob > 0.0 and has_voice:
+        grng = stage_rng(seed, key, SALT_SUBHARM + 1)
+        if grng.random() < gain_swell_prob:
+            gain_swell_db = float(grng.uniform(4.0, 10.0))
+            gain_swell_phase = float(grng.uniform(0.0, 2.0 * math.pi))
 
     return {
         "stage_on": np.array([int(s in stages) for s in STAGE_ORDER], np.int64),
@@ -232,6 +254,9 @@ def draw_augmentation(
         "subharm_phase": np.float32(subharm_phase),
         "subharm_start": np.float32(subharm_start),
         "subharm_end": np.float32(subharm_end),
+        "subharm_min_f0": np.float32(subharm_min_f0),
+        "gain_swell_db": np.float32(gain_swell_db),
+        "gain_swell_phase": np.float32(gain_swell_phase),
     }
 
 
@@ -381,8 +406,11 @@ def apply_subharmonic_roughness(
     s0 = batch["subharm_start"][rows].float().unsqueeze(-1)
     s1 = batch["subharm_end"][rows].float().unsqueeze(-1)
 
-    # Only modulate where f0/k lies within the audible pitch grid (>= C1)
-    voiced = f0_s >= (32.7 * k)
+    # Only modulate where f0/k lies within the audible pitch grid (>= C1) and >= optional floor
+    min_f0_floor = 32.7 * k
+    if "subharm_min_f0" in batch:
+        min_f0_floor = torch.maximum(min_f0_floor, batch["subharm_min_f0"][rows].float().unsqueeze(-1))
+    voiced = f0_s >= min_f0_floor
     # Integrate phase in float64 to avoid precision drift over multi-second chunks
     dphi = (2.0 * math.pi / sr) * (f0_s.double() / k.double())
     phi = (phase0 + torch.cumsum(dphi, dim=-1)).float()
@@ -426,6 +454,17 @@ def render(batch: Dict[str, torch.Tensor], ctx: int, hop_size: int = DEFAULT_HOP
 
     scene_rows, mic_rows, room_rows = rows_of("scene"), rows_of("mic"), rows_of("room")
     target = apply_subharmonic_roughness(audio, batch, C, hop_size)
+    if "gain_swell_db" in batch:
+        sw_db = batch["gain_swell_db"].float()
+        sw_rows = torch.nonzero(sw_db > 0.0, as_tuple=False).squeeze(-1)
+        if sw_rows.numel():
+            sw_ph = batch["gain_swell_phase"][sw_rows].float().unsqueeze(-1)
+            t_grid = torch.linspace(0.0, 2.0 * math.pi, T - C, device=audio.device, dtype=torch.float32).unsqueeze(0)
+            env_db = (0.5 * sw_db[sw_rows].unsqueeze(-1)) * torch.cos(t_grid + sw_ph)
+            env = torch.pow(10.0, env_db / 20.0)
+            t_sw = target.clone()
+            t_sw[sw_rows, C:] = match_level(target[sw_rows, C:] * env, target[sw_rows, C:], 0)
+            target = t_sw
     parts = torch.zeros(B, SOURCE_SLOTS, T, device=audio.device)
 
     if scene_rows.numel():

@@ -109,6 +109,403 @@ def make_preset_config(preset: str) -> HSPEConfig:
             bigru_hidden=96,
             use_rich_conf=True,
         )
+    if preset == "v2_a0_minimal":
+        # Ablation A0 (Minimal Baseline): 1 STFT (960) log-mag ONLY -> NO harmonic stack, NO phase,
+        # NO FiLM, NO hand-engineered confidence cues -> 4 C=16 blocks -> SymSplitBiGRU (0.00 ms lag!)
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(),
+            phase_harmonics=(),
+            use_harmonic_stack=False,
+            bpo=36,
+            channels=16,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            sym_split_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_down_ch=8,
+            gru_conf_dim=24,
+            conf_gru_hidden=32,
+            minimal_conf=True,
+        )
+    if preset == "v2_a1_harm":
+        # Ablation A1: Exact A0 + harmonic-valley stacking (reduces F: 286 -> 219, faster & smaller!)
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(),
+            phase_harmonics=(),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=16,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            sym_split_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_down_ch=8,
+            gru_conf_dim=24,
+            conf_gru_hidden=32,
+            minimal_conf=True,
+        )
+    if preset == "v2_a2_phase":
+        # Ablation A2: Exact A1 + rotated phase coherence/IFD on w=960
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(960,),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=16,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            sym_split_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_down_ch=8,
+            gru_conf_dim=24,
+            conf_gru_hidden=32,
+            minimal_conf=True,
+        )
+    if preset == "hspe_v2_offline":
+        # Definitive HSPE v2 Offline flagship (~53-58x RT, ~8.9 MB ONNX, <1 ms chirp lag with clean_sym):
+        # Strictly proven components from A0->A2 + v2_pro ablations:
+        # 3-STFT (480, 960, 1920) + dual-window rotated phase/IFD (960, 1920) + exact harmonic-valley stack ->
+        # 5 full-res C=24 blocks (NO FiLM) -> 2-layer 160-BiGRU (12ch down, 4x PixelShuffle, ZERO Resize) ->
+        # post-BiGRU octave verification + local refinement ->
+        # minimal 100% gain-invariant BiGRU-conditioned 48-BiGRU confidence head (ZERO hand-crafted cues).
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960, 1920),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=160,
+            gru_layers=2,
+            gru_down_ch=12,
+            post_octave_block=True,
+            gru_conf_dim=32,
+            conf_gru_hidden=48,
+            minimal_conf=True,
+        )
+    if preset == "hspe_v2_fast":
+        # Definitive HSPE-Fast v2 streaming flagship (~275x RT, <1 MB ONNX, 40 ms lookahead, 0 streaming diffs):
+        # Single 60 ms STFT + rotated phase/IFD + harmonic-valley stack -> 4 causal C=16 blocks (NO FiLM) ->
+        # 1-layer causal 64-GRU (4x PixelShuffle, ZERO Resize) -> 1 causal post block ->
+        # minimal 100% gain-invariant causal confidence head (1.28 s causal peak contrast + GRU state).
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(960,),
+            harmonics=(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0),
+            phase_harmonics=(0.5, 1.0, 2.0, 3.0),
+            bpo=24,
+            channels=16,
+            proj_channels=8,
+            conf_channels=24,
+            blocks=(
+                (7, 1, 5, 1, 1, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=True,
+            use_bigru=True,
+            bigru_hidden=64,
+            gru_layers=1,
+            gru_down_ch=8,
+            post_octave_block=False,
+            gru_conf_dim=16,
+            conf_gru_hidden=0,
+            minimal_conf=True,
+        )
+    if preset == "v2_clean_flagship":
+        # Final clean HSPE v2 Offline (~65x RT, ~6.5 MB, 1.12M params):
+        # Strictly ablated components only: 3-STFT (480, 960, 1920) + 1 rotated phase (960) +
+        # harmonic-valley stack -> 5 full-res C=24 blocks (NO FiLM) -> 2-layer 128-BiGRU
+        # (4x PixelShuffle, ZERO Resize) -> 1 post block -> minimal gain-invariant 48-BiGRU conf head.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960,),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_down_ch=8,
+            post_octave_block=False,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            minimal_conf=True,
+        )
+    if preset == "v2_a3_multires":
+        # Clean, fast, 0.00 ms-lag Flagship Offline: (480, 960, 1920) + 1 phase (960) + C=24 +
+        # SymSplitBiGRU(144, 2L, down=10) + minimal gain-invariant 48-BiGRU confidence head
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960,),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            sym_split_bigru=True,
+            bigru_hidden=144,
+            gru_layers=2,
+            gru_down_ch=10,
+            post_octave_block=False,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            minimal_conf=True,
+        )
+    if preset == "tcn_v2_pro":
+        # Full-strength HSPE v2 Offline flagship (~55-62x RT on 1 CPU core, ~8.5 MB ONNX):
+        # 3-STFT (30/60/120 ms) + dual-window rotated phase/IFD (60 & 120 ms) + B=36 harmonic stack ->
+        # 5 full-res C=24 blocks (no FiLM) -> 2-layer 160-BiGRU (12ch down, 4x pixel-shuffle up) ->
+        # post-BiGRU octave verification + local refinement ->
+        # 100% gain-invariant + local/global rel-RMS + BiGRU-conditioned 48-BiGRU confidence head.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960, 1920),
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            conf_channels=40,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=160,
+            gru_layers=2,
+            gru_down_ch=12,
+            post_octave_block=True,
+            gru_conf_dim=32,
+            conf_gru_hidden=48,
+            gain_invariant_conf=True,
+            use_local_rms=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_v2_pro_noharm":
+        # Controlled ablation of tcn_v2_pro without harmonic-valley stacking (pure log-spec + phase)
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960, 1920),
+            bpo=36,
+            use_harmonic_stack=False,
+            channels=24,
+            proj_channels=8,
+            conf_channels=40,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=160,
+            gru_layers=2,
+            gru_down_ch=12,
+            post_octave_block=True,
+            gru_conf_dim=32,
+            conf_gru_hidden=48,
+            gain_invariant_conf=True,
+            use_local_rms=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_fast_v2":
+        # HSPE-Fast v2 (~260+x RT, ~1.0 MB, 40 ms lookahead, exact 1-tensor stateful streaming):
+        # Single 60 ms STFT + phase/IFD -> 4 causal C=16 blocks (no FiLM) -> causal 1-layer 64-GRU
+        # (4x pixel-shuffle up, zero Resize) -> post causal block -> causal 100% gain-invariant
+        # GRU-conditioned confidence head.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(960,),
+            harmonics=(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0),
+            phase_harmonics=(0.5, 1.0, 2.0, 3.0),
+            bpo=24,
+            channels=16,
+            proj_channels=8,
+            conf_channels=24,
+            blocks=(
+                (7, 1, 5, 1, 1, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=True,
+            use_bigru=True,
+            bigru_hidden=64,
+            gru_layers=1,
+            gru_down_ch=8,
+            post_octave_block=False,
+            gru_conf_dim=16,
+            conf_gru_hidden=0,
+            gain_invariant_conf=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_clean_v2":
+        # Ultra-clean HSPE v2 Offline (~115x RT on 1 CPU core, 4.44 MB ONNX, 1.00M params):
+        # Single 60 ms complex STFT + B=36 harmonic stack -> 4 full-res C=16 blocks (no FiLM) ->
+        # 2-layer 128-BiGRU (4x pixel-shuffle up, zero Resize) -> 1 post block ->
+        # 100% gain-invariant BiGRU-conditioned 1-layer 48-BiGRU confidence head.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(960,),
+            bpo=36,
+            channels=16,
+            proj_channels=8,
+            conf_channels=40,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            gain_invariant_conf=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_clean_v2_2stft":
+        # Same ultra-clean v2 with dual (30 ms + 60 ms) STFT (~105x RT, 4.73 MB ONNX)
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960),
+            phase_windows=(960,),
+            bpo=36,
+            channels=16,
+            proj_channels=8,
+            conf_channels=40,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            gain_invariant_conf=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_clean_v2_wide":
+        # Higher-capacity C=24 dual-STFT (480, 960) clean v2 (~79x RT, 5.18 MB ONNX, 1.12M params)
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960),
+            phase_windows=(960,),
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            conf_channels=40,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            gain_invariant_conf=True,
+            use_rich_conf=True,
+        )
+    if preset == "tcn_pyramid_v2":
+        # HSPE v2 Offline: 3-stage Frequency-Pyramid U-Net (16/24/32 ch, pixel-shuffle up) +
+        # 2-layer 128-BiGRU + BiGRU-conditioned utterance-relative confidence head.
+        # ~845k params, ~4.9 MB ONNX, ~86x RT on 1 CPU core (~33% faster than v1 offline!).
+        return HSPEConfig(
+            arch="pyramid",
+            windows=(960, 1920),
+            phase_windows=(960,),
+            bpo=36,
+            channels=16,
+            pyramid_channels=(16, 24, 32),
+            proj_channels=8,
+            conf_channels=40,
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_conf_dim=24,
+            use_rel_rms=True,
+            use_rich_conf=True,
+        )
     if preset == "tcn_no_rich":
         return HSPEConfig(
             bpo=36,
@@ -201,26 +598,76 @@ class WarmupCosineScheduler(torch.optim.lr_scheduler.LambdaLR):
         return max(self.min_lr_factor, 0.5 * (1.0 + math.cos(math.pi * p)))
 
 
-def augment_batch(batch: dict, ctx: int, hop_size: int, device: torch.device, *, paired=False) -> dict:
+def _reverse_centered(audio: torch.Tensor, hop_size: int, n_frames: int) -> torch.Tensor:
+    """Time-reverse audio preserving exact frame-center alignment (k*hop <-> (T-1-k)*hop)."""
+    core = (n_frames - 1) * hop_size + 1
+    rev = audio[..., :core].flip(-1)
+    tail = audio.shape[-1] - core
+    if tail > 0:
+        rev = torch.nn.functional.pad(rev, (0, tail))
+    return rev
+
+
+def augment_batch(
+    batch: dict,
+    ctx: int,
+    hop_size: int,
+    device: torch.device,
+    *,
+    paired: bool = False,
+    clean_rev_prob: float = 0.0,
+) -> dict:
     moved = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
-    result = {
-        "audio": augment.render(moved, ctx, hop_size=hop_size),
-        "pitch": moved["pitch"],
-    }
+    audio = augment.render(moved, ctx, hop_size=hop_size)
+    pitch = moved["pitch"]
+    clean = moved["audio"][:, ctx:] if paired else None
+    st = moved["stage_on"]
+    sym_ok = (~st[:, 1].bool()) & (~st[:, 2].bool())
+    if clean_rev_prob > 0.0:
+        # Only flip examples without room RIR or causal min-phase mic filtering so
+        # asymmetric reverb/filter modeling is preserved while clean chirp lag -> 0 ms.
+        flip = sym_ok & (torch.rand(audio.shape[0], device=device) < clean_rev_prob)
+        if flip.any():
+            rows = torch.nonzero(flip, as_tuple=False).squeeze(-1)
+            nf = pitch.shape[1]
+            audio = audio.clone()
+            audio[rows] = _reverse_centered(audio[rows], hop_size, nf)
+            pitch = pitch.clone()
+            pitch[rows] = pitch[rows].flip(-1)
+            if clean is not None:
+                clean = clean.clone()
+                clean[rows] = _reverse_centered(clean[rows], hop_size, nf)
+    result = {"audio": audio, "pitch": pitch, "sym_ok": sym_ok}
     if paired:
-        # ChunkDataset already applied the crop and resampling. render leaves audio intact.
-        result["clean"] = moved["audio"][:, ctx:]
+        result["clean"] = clean
     return result
 
 
-def rendered_batches(loader, ctx: int, hop_size: int, device: torch.device, *, paired=False):
+def rendered_batches(
+    loader,
+    ctx: int,
+    hop_size: int,
+    device: torch.device,
+    *,
+    paired: bool = False,
+    clean_rev_prob: float = 0.0,
+):
     batches = iter(loader)  # start worker processes on the main thread
     queue: Queue = Queue(maxsize=2)
 
     def work():
         try:
             for batch in batches:
-                queue.put(augment_batch(batch, ctx, hop_size, device, paired=paired))
+                queue.put(
+                    augment_batch(
+                        batch,
+                        ctx,
+                        hop_size,
+                        device,
+                        paired=paired,
+                        clean_rev_prob=clean_rev_prob,
+                    )
+                )
             queue.put(None)
         except BaseException as e:
             queue.put(e)
@@ -330,6 +777,34 @@ def score_clips(
     tol_cents: float = 50.0,
 ):
     """Collect predictions on fixed augmented clips without updating model statistics."""
+    prev_fft_cache = None
+    if device.type == "cuda":
+        prev_fft_cache = torch.backends.cuda.cufft_plan_cache.max_size
+        torch.backends.cuda.cufft_plan_cache.clear()
+        torch.backends.cuda.cufft_plan_cache.max_size = 16
+        torch.cuda.empty_cache()
+    try:
+        return _score_clips_inner(cfg, soup, corpora, pools, rooms, device, seed, clips_per_corpus, max_seconds, tol_cents)
+    finally:
+        if device.type == "cuda":
+            torch.backends.cuda.cufft_plan_cache.clear()
+            if prev_fft_cache is not None:
+                torch.backends.cuda.cufft_plan_cache.max_size = prev_fft_cache
+            torch.cuda.empty_cache()
+
+
+def _score_clips_inner(
+    cfg: HSPEConfig,
+    soup: dict,
+    corpora,
+    pools,
+    rooms,
+    device: torch.device,
+    seed: int,
+    clips_per_corpus: int = 120,
+    max_seconds: float = 10.0,
+    tol_cents: float = 50.0,
+):
     net = HSPENet(cfg).to(device)
     net.load_state_dict(soup)
     net.eval()
@@ -454,9 +929,20 @@ def main():
                         help="Probability of phase-locked period-2/3 vocal subharmonic roughness augmentation")
     parser.add_argument("--period3-share", type=float, default=0.5,
                         help="Fraction of rough examples with period tripling instead of doubling")
+    parser.add_argument("--subharm-min-f0-k2", type=float, default=0.0)
+    parser.add_argument("--subharm-min-f0-k3", type=float, default=0.0)
+    parser.add_argument("--subharm-max-depth", type=float, default=0.36)
+    parser.add_argument("--subharm-max-tone", type=float, default=0.08)
+    parser.add_argument("--singing-musdb-prob", type=float, default=0.0)
+    parser.add_argument("--gain-swell-prob", type=float, default=0.0)
     parser.add_argument("--fine-cents-weight", type=float, default=0.35)
     parser.add_argument("--velocity-weight", type=float, default=0.15)
     parser.add_argument("--voicing-weight", type=float, default=0.25)
+    parser.add_argument("--soft-f1-weight", type=float, default=0.0)
+    parser.add_argument("--clean-rev-prob", type=float, default=0.0,
+                        help="Probability of exact center-preserving time reversal on non-room/non-mic chunks")
+    parser.add_argument("--clean-sym-weight", type=float, default=0.0,
+                        help="Weight of time-reversal pitch symmetry KL loss on non-room/non-mic chunks (0 inference cost)")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--amp", choices=("bf16", "fp16", "off"), default="bf16")
@@ -547,6 +1033,12 @@ def main():
         pitch_shift_prob=args.pitch_shift_prob,
         subharm_prob=args.subharm_prob,
         period3_share=args.period3_share,
+        subharm_min_f0_k2=args.subharm_min_f0_k2,
+        subharm_min_f0_k3=args.subharm_min_f0_k3,
+        subharm_max_depth=args.subharm_max_depth,
+        subharm_max_tone=args.subharm_max_tone,
+        singing_musdb_prob=args.singing_musdb_prob,
+        gain_swell_prob=args.gain_swell_prob,
         epoch_samples=args.batch_size * 2 if args.dry_run else args.epoch_samples,
     )
 
@@ -596,6 +1088,24 @@ def main():
         omit.add("period3_share")
     if not args.subharm_prob:
         omit.add("subharm_prob")
+    if not args.subharm_min_f0_k2:
+        omit.add("subharm_min_f0_k2")
+    if not args.subharm_min_f0_k3:
+        omit.add("subharm_min_f0_k3")
+    if args.subharm_max_depth == 0.36:
+        omit.add("subharm_max_depth")
+    if args.subharm_max_tone == 0.08:
+        omit.add("subharm_max_tone")
+    if not args.singing_musdb_prob:
+        omit.add("singing_musdb_prob")
+    if not args.gain_swell_prob:
+        omit.add("gain_swell_prob")
+    if not args.soft_f1_weight:
+        omit.add("soft_f1_weight")
+    if not args.clean_rev_prob:
+        omit.add("clean_rev_prob")
+    if not args.clean_sym_weight:
+        omit.add("clean_sym_weight")
     if not experiment:
         omit.update(("init_weights", "clean_teacher", "teacher_weight"))
     calib_eval_seed = args.seed if args.eval_seed is None else args.eval_seed
@@ -656,7 +1166,9 @@ def main():
             model.train()
             agg: Dict[str, List[float]] = {}
             steps = 0
-            for aug in rendered_batches(loader, ctx_drop, cfg.hop_size, device, paired=teacher is not None):
+            for aug in rendered_batches(
+                loader, ctx_drop, cfg.hop_size, device, paired=teacher is not None, clean_rev_prob=args.clean_rev_prob
+            ):
                 opt.zero_grad(set_to_none=True)
                 cold_cut = args.cold_start_prob > 0.0 and margin_frames > 0 and cold_rng.random() < args.cold_start_prob
                 with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
@@ -679,8 +1191,28 @@ def main():
                         fine_cents_weight=args.fine_cents_weight,
                         velocity_weight=args.velocity_weight,
                         voicing_weight=args.voicing_weight,
+                        soft_f1_weight=args.soft_f1_weight,
                         bpo=cfg.bpo,
                     )
+                    if args.clean_sym_weight > 0.0 and not cfg.causal:
+                        sym_rows = torch.nonzero(aug["sym_ok"], as_tuple=False).squeeze(-1)
+                        if sym_rows.numel() >= 2:
+                            nf_s = pitch_tgt.shape[1]
+                            rev_in = _reverse_centered(audio_in[sym_rows], cfg.hop_size, nf_s)
+                            plogits_rev, _, _ = model(rev_in)
+                            z1 = plogits[sym_rows].float()
+                            z2 = plogits_rev.flip(1).float()
+                            _, vmask = frame_masks(pitch_tgt[sym_rows])
+                            if vmask.any():
+                                lp1 = torch.nn.functional.log_softmax(z1[vmask], dim=-1)
+                                lp2 = torch.nn.functional.log_softmax(z2[vmask], dim=-1)
+                                sym_kl = 0.5 * (
+                                    torch.nn.functional.kl_div(lp1, lp2, reduction="batchmean", log_target=True)
+                                    + torch.nn.functional.kl_div(lp2, lp1, reduction="batchmean", log_target=True)
+                                )
+                                loss = loss + args.clean_sym_weight * sym_kl
+                                m["sym_kl"] = float(sym_kl.detach())
+                                m["loss"] = float(loss.detach())
                 if teacher is not None:
                     distill, stats = distill_loss(
                         plogits, vlogits, clean_pitch, clean_voice, pitch_tgt,

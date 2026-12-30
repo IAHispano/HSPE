@@ -19,10 +19,14 @@ from torch.nn.utils.fusion import fuse_conv_bn_eval
 
 from .features import COH_EPS, SPEC_LOG_FLOOR, HSPEFrontend
 from .model import (
+    CleanBiGRU,
+    FreqPixelShuffleUp,
     FrequencySubsampleBiGRU,
     HSPEConfig,
     HSPENet,
     HarmoTemporalBlock,
+    PyramidBiGRU,
+    SymSplitBiGRU,
     TemporalConv1d,
     TemporalConv2d,
     TimeSymConv1d,
@@ -245,6 +249,119 @@ class ExportBiGRU(nn.Module):
         return F.relu(x + self.bn(up)), states
 
 
+class ExportCleanBiGRU(nn.Module):
+    def __init__(self, src: CleanBiGRU):
+        super().__init__()
+        self.down = nn.Sequential(fuse_conv_bn_eval(_plain_conv(src.down[0]), src.down[1]), nn.ReLU())
+        self.gru = copy.deepcopy(src.gru).eval()
+        self.proj = copy.deepcopy(src.proj).eval()
+        self.up_conv = fuse_conv_bn_eval(_plain_conv(src.up_conv), src.up_bn)
+        self.channels = src.channels
+        self.pool_stride = src.pool_stride
+        self.pooled_f = src.pooled_f
+
+    def forward(self, x: torch.Tensor, history=None):
+        B, C, F_len, T = x.shape
+        d = self.down(x)
+        seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
+        if history is None:
+            gout = self.gru(seq)[0]
+        else:
+            initial = torch.cat((seq.new_zeros((1, 1, self.gru.hidden_size)), history), dim=1)
+            fresh, _ = self.gru(seq[:, history.shape[1]:], initial[:, -1:])
+            gout = torch.cat((history, fresh), dim=1)
+        g2d = self.proj(gout).reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
+        y = self.up_conv(g2d)
+        up = (
+            y.reshape(B, C, self.pool_stride, self.pooled_f, T)
+            .permute(0, 1, 3, 2, 4)
+            .reshape(B, C, self.pooled_f * self.pool_stride, T)[:, :, :F_len, :]
+        )
+        return F.relu(x + up), gout
+
+
+class ExportSymSplitBiGRU(nn.Module):
+    """Exports weight-tied SymSplitBiGRU using native ONNX bidirectional GRU nodes (zero Flip ops)."""
+
+    def __init__(self, src: SymSplitBiGRU):
+        super().__init__()
+        self.down = nn.Sequential(fuse_conv_bn_eval(_plain_conv(src.down[0]), src.down[1]), nn.ReLU())
+        bi_grus = []
+        for g in src.grus:
+            bi = nn.GRU(
+                input_size=g.input_size,
+                hidden_size=g.hidden_size,
+                num_layers=1,
+                batch_first=True,
+                bidirectional=True,
+            ).eval()
+            with torch.no_grad():
+                for name in ("weight_ih_l0", "weight_hh_l0", "bias_ih_l0", "bias_hh_l0"):
+                    val = getattr(g, name).detach().clone()
+                    getattr(bi, name).copy_(val)
+                    getattr(bi, f"{name}_reverse").copy_(val)
+            bi_grus.append(bi)
+        self.bi_grus = nn.ModuleList(bi_grus)
+        self.proj = copy.deepcopy(src.proj).eval()
+        self.up_conv = fuse_conv_bn_eval(_plain_conv(src.up_conv), src.up_bn)
+        self.channels = src.channels
+        self.pool_stride = src.pool_stride
+        self.pooled_f = src.pooled_f
+
+    def forward(self, x: torch.Tensor, history=None):
+        B, C, F_len, T = x.shape
+        d = self.down(x)
+        h = d.permute(0, 3, 1, 2).reshape(B, T, -1)
+        gout = None
+        for i, bi in enumerate(self.bi_grus):
+            out = bi(h)[0]
+            fwd, bwd = out.chunk(2, dim=-1)
+            h = 0.5 * (fwd + bwd)
+            if i == len(self.bi_grus) - 1:
+                gout = out
+        g2d = self.proj(h).reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
+        y = self.up_conv(g2d)
+        up = (
+            y.reshape(B, C, self.pool_stride, self.pooled_f, T)
+            .permute(0, 1, 3, 2, 4)
+            .reshape(B, C, self.pooled_f * self.pool_stride, T)[:, :, :F_len, :]
+        )
+        return F.relu(x + up), gout
+
+
+class ExportFreqPixelShuffleUp(nn.Module):
+    def __init__(self, src: FreqPixelShuffleUp):
+        super().__init__()
+        self.conv = fuse_conv_bn_eval(_plain_conv(src.conv), src.bn)
+        self.out_ch = src.out_ch
+        self.target_f = src.target_f
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.conv(x)
+        B, _, F_len, T = y.shape
+        y = y.reshape(B, self.out_ch, 2, F_len, T).permute(0, 1, 3, 2, 4).reshape(B, self.out_ch, F_len * 2, T)
+        return y[:, :, : self.target_f, :]
+
+
+class ExportPyramidBiGRU(nn.Module):
+    def __init__(self, src: PyramidBiGRU):
+        super().__init__()
+        self.down = nn.Sequential(fuse_conv_bn_eval(_plain_conv(src.down[0]), src.down[1]), nn.ReLU())
+        self.gru = copy.deepcopy(src.gru).eval()
+        self.proj = copy.deepcopy(src.proj).eval()
+        self.up = ExportFreqPixelShuffleUp(src.up)
+        self.channels = src.channels
+        self.pooled_f = src.pooled_f
+
+    def forward(self, x: torch.Tensor):
+        B, C, F_len, T = x.shape
+        d = self.down(x)
+        seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
+        gout = self.gru(seq)[0]
+        g2d = self.proj(gout).reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
+        return F.relu(x + self.up(g2d)), gout
+
+
 class ExportHSPEONNX(nn.Module):
     """Complete self-contained float32 audio -> (pitch_hz, confidence) graph for ONNX export."""
 
@@ -288,8 +405,35 @@ class ExportHSPEONNX(nn.Module):
         self.stem_dwf = _plain_conv(source.stem[3])
         self.stem_dwt = ExportTemporalConv2d(source.stem[4], source.stem[5])
 
-        self.blocks = nn.ModuleList([ExportHarmoBlock(b) for b in source.blocks])
-        self.bigru = ExportBiGRU(source.bigru) if source.bigru is not None else None
+        self.arch = source.cfg.arch
+        self.gru_conf = copy.deepcopy(source.gru_conf).eval() if getattr(source, "gru_conf", None) is not None else None
+        self.post_oct_block = None
+        self.post_block = None
+        if self.arch == "clean_v2":
+            self.blocks = nn.ModuleList([ExportHarmoBlock(b) for b in source.blocks])
+            self.bigru = (
+                ExportSymSplitBiGRU(source.bigru)
+                if isinstance(source.bigru, SymSplitBiGRU)
+                else ExportCleanBiGRU(source.bigru)
+            )
+            if getattr(source, "post_oct_block", None) is not None:
+                self.post_oct_block = ExportHarmoBlock(source.post_oct_block)
+            self.post_block = ExportHarmoBlock(source.post_block)
+        elif self.arch == "pyramid":
+            self.enc0 = nn.ModuleList([ExportHarmoBlock(b) for b in source.enc0])
+            self.down1 = nn.Sequential(fuse_conv_bn_eval(_plain_conv(source.down1[0]), source.down1[1]), nn.ReLU())
+            self.enc1 = nn.ModuleList([ExportHarmoBlock(b) for b in source.enc1])
+            self.down2 = nn.Sequential(fuse_conv_bn_eval(_plain_conv(source.down2[0]), source.down2[1]), nn.ReLU())
+            self.enc2 = nn.ModuleList([ExportHarmoBlock(b) for b in source.enc2])
+            self.bigru = ExportPyramidBiGRU(source.bigru)
+            self.up1 = ExportFreqPixelShuffleUp(source.up1)
+            self.dec1 = ExportHarmoBlock(source.dec1)
+            self.up0 = ExportFreqPixelShuffleUp(source.up0)
+            self.dec0 = ExportHarmoBlock(source.dec0)
+            self.blocks = nn.ModuleList()
+        else:
+            self.blocks = nn.ModuleList([ExportHarmoBlock(b) for b in source.blocks])
+            self.bigru = ExportBiGRU(source.bigru) if source.bigru is not None else None
 
         self.proj_pw = fuse_conv_bn_eval(_plain_conv(source.proj[0]), source.proj[1])
         self.proj_dw = fuse_conv_bn_eval(_plain_conv(source.proj[3]), source.proj[4])
@@ -297,10 +441,15 @@ class ExportHSPEONNX(nn.Module):
         self.pitch_head = copy.deepcopy(source.pitch_head).eval()
         self.conf_freq_conv = copy.deepcopy(source.conf_freq_conv).eval()
 
-        ch = source.conf_head
-        self.conf1 = ExportTemporalConv1d(ch[0], ch[1])
-        self.conf2 = ExportTemporalConv1d(ch[3], ch[4])
-        self.conf3 = ExportTemporalConv1d(ch[6], ch[7])
+        if getattr(source, "conf_gru", None) is not None:
+            self.conf_gru = copy.deepcopy(source.conf_gru).eval()
+            self.conf1 = self.conf2 = self.conf3 = None
+        else:
+            self.conf_gru = None
+            ch = source.conf_head
+            self.conf1 = ExportTemporalConv1d(ch[0], ch[1])
+            self.conf2 = ExportTemporalConv1d(ch[3], ch[4])
+            self.conf3 = ExportTemporalConv1d(ch[6], ch[7])
         self.correctness_out = copy.deepcopy(source.correctness_out).eval()
 
     def _phase_coh(self, re, im, mag, rot_cos, rot_sin, fb, warped):
@@ -355,39 +504,44 @@ class ExportHSPEONNX(nn.Module):
             mag = torch.sqrt(re * re + im * im + 1e-16)
             fb = getattr(self, f"lin2log_{i}")
             warped = torch.matmul(fb, mag)
-            log_w = torch.log(warped + SPEC_LOG_FLOOR)
             frame_rms = torch.sqrt((warped * warped).mean(dim=1, keepdim=True) + 1e-12)
             rel_mag = warped / (frame_rms + 1e-7)
             norm_mags.append(torch.log(rel_mag + 1e-4))
             aux_list.append(torch.log(frame_rms.squeeze(1) + SPEC_LOG_FLOOR))
 
-            geom = torch.exp(log_w.mean(dim=1))
-            arith = warped.mean(dim=1) + SPEC_LOG_FLOOR
-            flat_list.append((geom / arith).clamp(0.0, 1.0))
+            if not self.cfg.minimal_conf:
+                log_w = torch.log(warped + SPEC_LOG_FLOOR)
+                geom = torch.exp(log_w.mean(dim=1))
+                arith = warped.mean(dim=1) + SPEC_LOG_FLOOR
+                flat_list.append((geom / arith).clamp(0.0, 1.0))
 
-            if w == 960 or w == 1024 or (mid_log is None and i == len(self.windows) - 1):
-                mid_log = log_w
+                if w == 960 or w == 1024 or (mid_log is None and i == len(self.windows) - 1):
+                    mid_log = log_w
 
             if w in self.phase_windows:
                 coh_re, coh_im = self._phase_coh(
                     re, im, mag, getattr(self, f"rot_cos_{i}"), getattr(self, f"rot_sin_{i}"), fb, warped + frame_rms * 1e-4
                 )
                 phase_feats.extend([coh_re, coh_im])
-                cm = torch.sqrt(coh_re * coh_re + coh_im * coh_im + 1e-12)
-                w_sum = warped.sum(dim=1) + SPEC_LOG_FLOOR
-                coh_stats.append((warped * cm).sum(dim=1) / w_sum)
-                coh_stats.append((warped * coh_re).sum(dim=1) / w_sum)
+                if not self.cfg.minimal_conf:
+                    cm = torch.sqrt(coh_re * coh_re + coh_im * coh_im + 1e-12)
+                    w_sum = warped.sum(dim=1) + SPEC_LOG_FLOOR
+                    coh_stats.append((warped * cm).sum(dim=1) / w_sum)
+                    coh_stats.append((warped * coh_re).sum(dim=1) / w_sum)
 
-        band_e = torch.matmul(self.band_pool, mid_log)
-        aux_cues = torch.cat(
-            [
-                torch.stack(aux_list, dim=1),
-                torch.stack(flat_list, dim=1),
-                band_e,
-                *([] if not coh_stats else [torch.stack(coh_stats, dim=1)]),
-            ],
-            dim=1,
-        )
+        if self.cfg.minimal_conf:
+            aux_cues = torch.stack(aux_list, dim=1)
+        else:
+            band_e = torch.matmul(self.band_pool, mid_log)
+            aux_cues = torch.cat(
+                [
+                    torch.stack(aux_list, dim=1),
+                    torch.stack(flat_list, dim=1),
+                    band_e,
+                    *([] if not coh_stats else [torch.stack(coh_stats, dim=1)]),
+                ],
+                dim=1,
+            )
 
         mag_stack = torch.stack(norm_mags, dim=1)
         if self.use_harmonic_stack:
@@ -400,18 +554,62 @@ class ExportHSPEONNX(nn.Module):
         else:
             feats = torch.cat([mag_stack, torch.stack(phase_feats, dim=1)], dim=1) if phase_feats else mag_stack
 
-        h = F.relu(self.stem_dwt(self.stem_dwf(F.relu(self.stem_pw(feats)))))
-        for blk in self.blocks:
-            h = blk(h)
-        if self.bigru is not None:
-            h, states = self.bigru(h, history)
+        gout = None
+        states = None
+        if self.arch == "clean_v2":
+            h = F.relu(self.stem_dwt(self.stem_dwf(F.relu(self.stem_pw(feats)))))
+            for blk in self.blocks:
+                h = blk(h)
+            h, gout = self.bigru(h, history)
+            states = gout
+            if self.post_oct_block is not None:
+                h = self.post_oct_block(h)
+            h = self.post_block(h)
+        elif self.arch == "pyramid":
+            s0 = F.relu(self.stem_dwt(self.stem_dwf(F.relu(self.stem_pw(feats)))))
+            for blk in self.enc0:
+                s0 = blk(s0)
+            s1 = self.down1(s0)
+            for blk in self.enc1:
+                s1 = blk(s1)
+            s2 = self.down2(s1)
+            for blk in self.enc2:
+                s2 = blk(s2)
+            b2, gout = self.bigru(s2)
+            d1 = self.dec1(F.relu(s1 + self.up1(b2)))
+            h = self.dec0(F.relu(s0 + self.up0(d1)))
+        else:
+            h = F.relu(self.stem_dwt(self.stem_dwf(F.relu(self.stem_pw(feats)))))
+            for blk in self.blocks:
+                h = blk(h)
+            if self.bigru is not None:
+                h, states = self.bigru(h, history)
 
         h = F.relu(self.proj_dw(F.relu(self.proj_pw(h))))[:, :, : self.n_pitch, :]
         z_map = self.pitch_head(h).squeeze(1)
 
         ch = self.conf_freq_conv(h)
-        ch_max = ch.amax(dim=2)
-        if self.cfg.use_rich_conf:
+        if self.cfg.minimal_conf:
+            log_p = F.log_softmax(z_map, dim=1)
+            p = log_p.exp()
+            ch_att = (ch * p.unsqueeze(1)).sum(dim=2)
+            neg_ent = (p * log_p).sum(dim=1, keepdim=True)
+            nw = len(self.windows)
+            rms = aux_cues[:, nw - 1 : nw, :]
+            if self.causal:
+                rel_mean = rms - F.avg_pool1d(F.pad(rms, (31, 0), mode="replicate"), 32, stride=1)
+                rel_max = rms - F.max_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
+                rel_local = rms - F.avg_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
+            else:
+                rel_mean = rms - rms.mean(dim=-1, keepdim=True)
+                rel_max = rms - rms.amax(dim=-1, keepdim=True)
+                rel_local = rms - F.avg_pool1d(F.pad(rms, (50, 50), mode="replicate"), 101, stride=1)
+            c_parts = [ch_att, neg_ent, rel_mean, rel_max, rel_local]
+            if self.gru_conf is not None and gout is not None:
+                c_parts.append(F.relu(self.gru_conf(gout)).transpose(1, 2))
+            c_in = torch.cat(c_parts, dim=1)
+        elif self.cfg.use_rich_conf:
+            ch_max = ch.amax(dim=2)
             log_p = F.log_softmax(z_map, dim=1)
             p = log_p.exp()
             ch_att = (ch * p.unsqueeze(1)).sum(dim=2)
@@ -419,11 +617,40 @@ class ExportHSPEONNX(nn.Module):
             z_margin = (z_map.amax(dim=1, keepdim=True) - z_map.mean(dim=1, keepdim=True)) * 0.1
             oct_comp = (p[:, : -self.bpo, :] * p[:, self.bpo :, :]).sum(dim=1, keepdim=True)
             fifth_comp = (p[:, : -self.d_fifth, :] * p[:, self.d_fifth :, :]).sum(dim=1, keepdim=True)
-            c_in = torch.cat([ch_att, ch_max, neg_ent, z_margin, oct_comp, fifth_comp, aux_cues], dim=1)
+            c_parts = [ch_att, ch_max, neg_ent, z_margin, oct_comp, fifth_comp]
+            if self.cfg.gain_invariant_conf:
+                nw = len(self.windows)
+                rms = aux_cues[:, nw - 1 : nw, :]
+                flat = aux_cues[:, nw : 2 * nw, :]
+                band = aux_cues[:, 2 * nw : 2 * nw + 3, :]
+                b_lo_mid = band[:, 0:1, :] - band[:, 1:2, :]
+                b_hi_mid = band[:, 2:3, :] - band[:, 1:2, :]
+                coh = aux_cues[:, 2 * nw + 3 :, :]
+                if self.cfg.causal:
+                    rel_mean = rms - F.avg_pool1d(F.pad(rms, (31, 0), mode="replicate"), 32, stride=1)
+                    rel_max = rms - F.max_pool1d(F.pad(rms, (63, 0), mode="replicate"), 64, stride=1)
+                    c_parts.extend([flat, b_lo_mid, b_hi_mid, coh, rel_mean, rel_max])
+                else:
+                    c_parts.extend([flat, b_lo_mid, b_hi_mid, coh, rms - rms.mean(dim=-1, keepdim=True), rms - rms.amax(dim=-1, keepdim=True)])
+                    if self.cfg.use_local_rms:
+                        c_parts.append(rms - F.avg_pool1d(F.pad(rms, (50, 50), mode="replicate"), 101, stride=1))
+            else:
+                c_parts.append(aux_cues)
+                if self.cfg.use_rel_rms:
+                    rms0 = aux_cues[:, :1, :]
+                    c_parts.append(rms0 - rms0.mean(dim=-1, keepdim=True))
+                    c_parts.append(rms0 - rms0.amax(dim=-1, keepdim=True))
+            if self.gru_conf is not None and gout is not None:
+                c_parts.append(F.relu(self.gru_conf(gout)).transpose(1, 2))
+            c_in = torch.cat(c_parts, dim=1)
         else:
+            ch_max = ch.amax(dim=2)
             c_in = torch.cat([ch_max, aux_cues[:, : len(self.windows), :]], dim=1)
 
-        cf = F.relu(self.conf3(F.relu(self.conf2(F.relu(self.conf1(c_in))))))
+        if self.conf_gru is not None:
+            cf = self.conf_gru(c_in.transpose(1, 2))[0].transpose(1, 2)
+        else:
+            cf = F.relu(self.conf3(F.relu(self.conf2(F.relu(self.conf1(c_in))))))
         conf = torch.sigmoid(self.correctness_out(cf).squeeze(1))
 
         logits = z_map.transpose(1, 2)

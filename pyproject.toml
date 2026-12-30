@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hspe"
-version = "1.1.0"
+version = "2.0.0"
 description = "HSPE (Harmonic-Spectral Pitch Estimation): fast, noise-robust 100 Hz neural fundamental frequency (F0) and voicing-confidence estimator."
 readme = "README.md"
 license = "MIT"

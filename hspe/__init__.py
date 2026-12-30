@@ -9,7 +9,7 @@ from .predictor import (
     resolve_model_path,
 )
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 
 __all__ = [
     "DEFAULT_HF_REPO",

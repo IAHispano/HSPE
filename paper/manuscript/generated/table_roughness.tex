@@ -1,0 +1,21 @@
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+ & \multicolumn{3}{c}{Simulated roughness (50 MIR-1K vocals)} & \multicolumn{3}{c}{Held-out natural singing F1} & \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Model & Clean RPA & $p_2$ ($-18$\,dB) $f_0/2$\,$\downarrow$ & $p_3$ hi-$F_0$ $f_0/3$\,$\downarrow$ & Vocal fry (21) & Lip trill (21) & Pharyngeal (33) & Notes \\
+\midrule
+HSPE V1.0 & 91.41\% & 68.73\% & 72.09\% & 0.9794 & 0.9618 & 0.9961 & No roughness aug. \\
+\rowdiv
+HSPE V1.1 & 91.50\% & 0.21\% & 0.00\% & 0.9709 & 0.9642 & 0.9960 & Ungated $p_2/p_3$ fine-tune \\
+\rowdiv
+\rowcolor{hspeblue!6}
+\textbf{HSPE (V2)} & 91.08\% & 17.11\% & 0.82\% & 0.9655 & 0.9565 & 0.9967 & High-$F_0$-gated ($\ge 270$\,Hz) \\
+\midrule
+HSPE-Fast V1.0 & 91.02\% & 66.24\% & 48.01\% & 0.9760 & 0.9623 & 0.9943 & No roughness aug. \\
+\rowdiv
+HSPE-Fast V1.1 & 90.92\% & 2.66\% & 1.41\% & 0.9625 & 0.9603 & 0.9952 & Ungated $p_2/p_3$ fine-tune \\
+\rowdiv
+\rowcolor{hspeblue!6}
+\textbf{HSPE-Fast (V2)} & 90.99\% & 16.99\% & 0.59\% & 0.9666 & 0.9485 & 0.9956 & High-$F_0$-gated ($\ge 275$\,Hz) \\
+\bottomrule
+\end{tabular}

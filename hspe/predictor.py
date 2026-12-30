@@ -18,10 +18,10 @@ HOP = 160
 FRAME_PERIOD = HOP / SAMPLE_RATE  # 0.010 s = 100 Hz
 FMIN = 32.70319566257483
 FMAX = 2134.0
-SILENCE_PEAK = 1e-3
+SILENCE_PEAK = 1e-5
 
 DEFAULT_HF_REPO = "IAHispano/HSPE"
-WEIGHTS_DIR = "v1.1.0"
+WEIGHTS_DIR = "v2.0.0"
 MODEL_VARIANTS = {
     "offline": "hspe_offline.onnx",
     "fast": "hspe_fast.onnx",
@@ -101,8 +101,8 @@ def _to_mono_float32(audio) -> np.ndarray:
 class HSPEPredictor:
     """Self-contained ONNX pitch estimator returning native 100 Hz F0 and confidence.
 
-    Supports both offline zero-lag models (`tcn_offline`, `tcn_b48`, `tcn_wide`, `tcn_bigru`)
-    and causal low-latency streaming models (`tcn_realtime`, 30-40 ms lookahead).
+    Supports both offline zero-lag models (`v2_clean_flagship`, `hspe_v2_offline`, `tcn_bigru`)
+    and strictly causal low-latency streaming models (`hspe_v2_fast`, `tcn_fast`, 40 ms lookahead).
     """
 
     def __init__(

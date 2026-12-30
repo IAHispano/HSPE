@@ -1,0 +1,23 @@
+\begin{tabular}{@{}llrrrrrrrrr@{}}
+\toprule
+Stage & Change & Pitch F1\,$\uparrow$ & Paired $\Delta$ (pp) [95\% CI] & Room\,$\uparrow$ & S+R+M\,$\uparrow$ & $<$10c\,$\uparrow$ & MIR-1K\,$\uparrow$ & Lag\,$\downarrow$ & MB\,$\downarrow$ & $\times$RT\,$\uparrow$ \\
+\midrule
+A0 (Minimal) & 1-STFT log-mag, SymSplitBiGRU, minimal conf & 0.8049 & ref & 0.8335 & 0.6622 & 71.5\% & 0.8987 & 0.42 & 4.28 & 114.1 \\
+\rowdiv
+A1 (+Harmonic) & + exact harmonic--valley slicing ($F$: $286\to 219$) & 0.8121 & \textbf{+0.72 [+0.25, +1.17]} & 0.8435 & 0.6741 & 72.5\% & 0.8999 & 1.44 & 3.73 & 139.8 \\
+\rowdiv
+A2 (+Phase/IFD) & + rotated phase coherence/IFD ($+160$ params) & 0.8147 & +0.26 [$-$0.26, +0.78] & 0.8480 & 0.6740 & 73.5\% & 0.9110 & 0.43 & 3.75 & 120.7 \\
+\rowdiv
+C1 (+Asym. GRU) & unconstrained 2L-128 BiGRU on pitch & 0.8250 & \textbf{+1.03 [+0.45, +1.44]} & 0.8631 & 0.6968 & 73.6\% & 0.9102 & 2.73 & 4.66 & 114.8 \\
+\rowdiv
+\rowcolor{hspeblue!6}
+\textbf{HSPE (V2)} & + 3-STFT, $C=24$, clean sym.\ KL ($\lambda=0.50$) & \textbf{0.8295} & \textbf{+0.46 [+0.10, +0.96]} & 0.8671 & 0.6984 & 74.6\% & 0.9234 & 0.96 & 6.58 & 62.0 \\
+\midrule
+\multicolumn{11}{@{}l}{\textit{Contrastive and negative architectural experiments}} \\
+Pyramid V2 & 2$\times$ freq.\ downsampling U-Net (vs.\ C1) & 0.8218 & $-$0.31 [$-$0.72, +0.39] & 0.8626 & 0.6844 & 72.5\% & 0.9208 & 0.50 & 5.21 & 83.4 \\
+\rowdiv
+Dual-Phase 160 & + 120\,ms phase, 160-BiGRU, post-oct (vs.\ V2) & 0.8298 & +0.03 [$-$0.45, +0.48] & 0.8668 & 0.6976 & 75.2\% & 0.9264 & 4.53$^\dagger$ & 9.02 & 50.9 \\
+\rowdiv
+V2 Pro (no sym.) & Dual-Phase 160 without clean sym.\ KL (vs.\ V2) & 0.8335 & +0.40 [$-$0.02, +0.73] & 0.8745 & 0.7068 & 75.7\% & 0.9237 & 3.64 & 9.06 & 49.0 \\
+\bottomrule
+\end{tabular}

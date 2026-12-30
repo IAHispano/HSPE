@@ -249,6 +249,12 @@ class ChunkDataset(Dataset):
         pitch_shift_range: Tuple[float, float] = (0.72, 1.42),
         subharm_prob: float = 0.0,
         period3_share: float = 0.5,
+        subharm_min_f0_k2: float = 0.0,
+        subharm_min_f0_k3: float = 0.0,
+        subharm_max_depth: float = 0.36,
+        subharm_max_tone: float = 0.08,
+        singing_musdb_prob: float = 0.0,
+        gain_swell_prob: float = 0.0,
     ):
         self.datasets = list(datasets)
         self.pools = pools
@@ -265,6 +271,12 @@ class ChunkDataset(Dataset):
             raise ValueError("period3_share must be in [0, 1]")
         self.period3_share = float(period3_share)
         self.subharm_prob = float(subharm_prob)
+        self.subharm_min_f0_k2 = float(subharm_min_f0_k2)
+        self.subharm_min_f0_k3 = float(subharm_min_f0_k3)
+        self.subharm_max_depth = float(subharm_max_depth)
+        self.subharm_max_tone = float(subharm_max_tone)
+        self.singing_musdb_prob = float(singing_musdb_prob)
+        self.gain_swell_prob = float(gain_swell_prob)
 
         self.chunk_samples = int(round(chunk_seconds * SAMPLE_RATE / self.hop)) * self.hop
         self.ctx_samples = int(round(ctx_seconds * SAMPLE_RATE / self.hop)) * self.hop
@@ -390,10 +402,17 @@ class ChunkDataset(Dataset):
             "periodicity": voiced_full,
         }
         has_v = any_voiced(voiced_full)
+        is_singing = ds.name in ("VocalSet", "GTSinger", "SynthSing")
         out.update(
             draw_augmentation(
                 self.pools, self.rooms, self.seed, (draw,), len(audio), has_v,
                 subharm_prob=self.subharm_prob, period3_share=self.period3_share,
+                subharm_min_f0_k2=self.subharm_min_f0_k2,
+                subharm_min_f0_k3=self.subharm_min_f0_k3,
+                subharm_max_depth=self.subharm_max_depth,
+                subharm_max_tone=self.subharm_max_tone,
+                musdb_boost_prob=self.singing_musdb_prob if is_singing else 0.0,
+                gain_swell_prob=self.gain_swell_prob,
             )
         )
         return out
@@ -510,6 +529,12 @@ def build_loader(
     epoch_samples: int | None = 16000,
     subharm_prob: float = 0.0,
     period3_share: float = 0.5,
+    subharm_min_f0_k2: float = 0.0,
+    subharm_min_f0_k3: float = 0.0,
+    subharm_max_depth: float = 0.36,
+    subharm_max_tone: float = 0.08,
+    singing_musdb_prob: float = 0.0,
+    gain_swell_prob: float = 0.0,
 ) -> Tuple[DataLoader, CorpusMixSampler]:
     datasets = [d for d, _w in corpora]
     weights = [w for _d, w in corpora]
@@ -527,6 +552,12 @@ def build_loader(
         pitch_shift_prob=pitch_shift_prob,
         subharm_prob=subharm_prob,
         period3_share=period3_share,
+        subharm_min_f0_k2=subharm_min_f0_k2,
+        subharm_min_f0_k3=subharm_min_f0_k3,
+        subharm_max_depth=subharm_max_depth,
+        subharm_max_tone=subharm_max_tone,
+        singing_musdb_prob=singing_musdb_prob,
+        gain_swell_prob=gain_swell_prob,
     )
     sampler = CorpusMixSampler([len(d) for d in datasets], weights, seed=seed, epoch_samples=epoch_samples)
     kw = {"num_workers": workers}

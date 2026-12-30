@@ -149,6 +149,33 @@ class ReleaseInterfaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "leaks clip IDs"):
                 load_fixed_splits("dataset/train", bad_path, preset="full")
 
+    def test_v2_exports_gain_invariance_and_streaming_metadata(self):
+        torch.manual_seed(1)
+        v2_off = HSPENet(make_preset_config("v2_clean_flagship")).eval()
+        v2_off_onnx = self.root / "v2_off.onnx"
+        export_model_to_onnx(v2_off, v2_off_onnx, verify=True)
+
+        v2_fast = HSPENet(make_preset_config("hspe_v2_fast")).eval()
+        v2_fast_onnx = self.root / "v2_fast.onnx"
+        export_model_to_onnx(v2_fast, v2_fast_onnx, verify=True)
+
+        det_off = HSPE(v2_off_onnx, threads=1)
+        det_fast = HSPE(v2_fast_onnx, threads=1)
+        self.assertFalse(det_off.causal)
+        self.assertTrue(det_fast.causal)
+        self.assertTrue(det_fast.stateful)
+        self.assertEqual(det_fast.stream_left, 151)
+
+        sr = 16000
+        t = np.arange(sr, dtype=np.float32) / sr
+        sig = sum((0.25 / h) * np.sin(2 * np.pi * 220.0 * h * t) for h in range(1, 6)).astype(np.float32)
+        for det in (det_off, det_fast):
+            r0 = det.detect(sig, sr)
+            r1 = det.detect(sig * 0.01, sr)  # -40 dB
+            cents = np.abs(1200.0 * np.log2(np.maximum(r1.pitch_hz, 1e-6) / np.maximum(r0.pitch_hz, 1e-6)))
+            self.assertLess(float(cents.max()), 0.1)
+            self.assertLess(float(np.abs(r1.confidence - r0.confidence).max()), 2e-3)
+
     def test_cross_resolution_distillation(self):
         teacher = HSPENet(make_preset_config("tcn_bigru")).eval()
         student = HSPENet(make_preset_config("tcn_fast")).train()

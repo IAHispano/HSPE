@@ -1,6 +1,22 @@
 # HSPE Model Card
 
-## Current release · v1.1.0
+## Current release · v2.0.0
+
+Pretrained v2.0.0 weights live in the [versioned `v2.0.0/` directory](https://huggingface.co/IAHispano/HSPE/tree/main/v2.0.0) under the same research and non-commercial evaluation terms as V1 (`v1.1.0/` and root `v1.0.0` weights remain untouched for backwards compatibility). See [paper/v2.0.0/README.md](https://github.com/IAHispano/HSPE/blob/main/paper/v2.0.0/README.md) and the [Technical Paper](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for full ablations, negative experiments, per-corpus tables, and SHA-256 digests.
+
+| Artifact (`v2.0.0/`) | Model | Mode | Params | ONNX Size | Pitch F1 (v2.1) | Clean F1 | MIR-1K F1 | Chirp Lag | 1-Core CPU Speed |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `v2.0.0/hspe_offline.onnx` | **HSPE (V2)** | Offline (`v2_clean_flagship`, zero FiLM/Resize) | 1,115,227 | 6.58 MB | **0.8295** (`11–0–0`) | **0.9506** | **0.9234** | **0.96 ms** (3/3 bands) | **62.0 ± 0.7× RT** |
+| `v2.0.0/hspe_fast.onnx` | **HSPE-Fast (V2)** | Stateful causal (`40 ms` lookahead, 9/9 fused) | 122,395 | **0.96 MB** | **0.8177** (`10–1–0`, `+0.61 pp` vs V1.1) | **0.9502** | **0.8929** | **9.02 ms** (2/3 bands) | **277.2 ± 0.5× RT** |
+
+- **Ablated simplification & gain invariance:** Deleted temporal FiLM, bilinear `Resize` (replaced with learned $4\times$ 1D PixelShuffle), raw dBFS inputs, and all six hand-crafted spectral voicing heuristics; lowered `SILENCE_PEAK` from `1e-3` to `1e-5`. Across a `-40 dB` input sweep on continuous harmonic audio above the `1e-7` floor, ONNX outputs drift by `< 0.011 c / < 0.0001` conf offline and `< 0.015 c / < 0.0009` conf fast (down from `0.50–0.82` confidence collapse in V1.1), closing the `OSFGlottis` quiet-clip gap (`0.9516` identity vs `0.9516` level).
+- **Sub-millisecond all-band chirp alignment (`0.96 ms`):** Clean-audio time-reversal KL regularization ($\lambda_{\mathrm{sym}} = 0.50$, trained from scratch) cuts offline chirp lag to `0.60 ms` (`33–109 Hz` bass), `0.96 ms` (`109–361 Hz` mid), and `0.51 ms` (`361–1200 Hz` high) at zero inference cost while holding `room = 0.8671` and `scene+room+mic = 0.6984`.
+- **Stateful causal streaming (`HSPE-Fast`):** Extends causal peak-RMS memory to `1.28 s` (`stream_left_frames = 151` in ONNX metadata), achieving `0 / 39,312` streaming-versus-batch voicing disagreements (`max_confidence_gap = 1.43×10⁻⁶`, `5.46 ms` p95 per 10 ms live chunk on 1 CPU core).
+- **High-$F_0$-gated subharmonic roughness & honest caveats:** Simulated high-note $f_0/3$ drops stay below `1%` (`0.82%` offline, `0.59%` fast) and natural `VocalSet vocal_fry` improves `+0.41 pp` on Fast (`0.9666` vs `0.9625`), though offline `vocal_fry` (`0.9655`) and `lip_trill` (`0.9565`) remain slightly below V1.1 (`0.9709 / 0.9642`) and low-register `-18 dB` period-2 drops rise relative to ungated V1.1 (`17.11% / 16.99%` vs `0.21% / 2.66%`).
+
+---
+
+## Previous release · v1.1.0
 
 Pretrained v1.1.0 weights live in the [versioned `v1.1.0/` directory](https://huggingface.co/IAHispano/HSPE/tree/main/v1.1.0) under the same research and non-commercial evaluation restrictions as v1.0.0 (root v1.0.0 weights remain untouched for backwards compatibility). See [paper/v1.1.0/README.md](https://github.com/IAHispano/HSPE/blob/main/paper/v1.1.0/README.md) and Appendix A of [hspe_paper.pdf](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for full metrics, natural-vocal caveats, and checksums.
 

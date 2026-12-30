@@ -44,6 +44,7 @@ def compute_hspe_loss(
     fine_cents_weight: float = 0.35,
     velocity_weight: float = 0.15,
     octave_penalty_weight: float = 0.0,
+    soft_f1_weight: float = 0.0,
     bpo: int = 36,
 ) -> Tuple[torch.Tensor, Dict[str, float]]:
     """Compute combined loss optimizing BOTH Pitch F1@50c AND <10c / vibrato precision.
@@ -167,6 +168,12 @@ def compute_hspe_loss(
         corr_loss = F.binary_cross_entropy_with_logits(c_log[known], ctarget[known])
         voic_loss = F.binary_cross_entropy_with_logits(v_log[known], vtarget[known])
         loss = loss + correctness_weight * corr_loss + voicing_weight * voic_loss
+        if soft_f1_weight > 0.0:
+            p_corr = torch.sigmoid(c_log[known])
+            soft_tp = (p_corr * ctarget[known]).sum()
+            soft_f1 = (2.0 * soft_tp + 1e-6) / (p_corr.sum() + vtarget[known].sum() + 1e-6)
+            loss = loss + soft_f1_weight * (1.0 - soft_f1)
+            metrics["soft_f1"] = float(soft_f1.detach())
         with torch.no_grad():
             metrics["corr_loss"] = float(corr_loss)
             metrics["voic_loss"] = float(voic_loss)

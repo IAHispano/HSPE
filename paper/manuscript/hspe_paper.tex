@@ -1,6 +1,6 @@
 \documentclass[10pt,twocolumn,letterpaper]{article}
 
-% --- Conference-Style Compact 5-Page Layout (4 pp. main + 1 p. references) ---
+% --- Conference-Style Layout (matching HSVC / HSPE house format) ---
 \usepackage[margin=0.68in,top=0.66in,bottom=0.68in,columnsep=0.22in]{geometry}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -26,31 +26,35 @@
 \usepackage{caption}
 
 \definecolor{hspeblue}{RGB}{27, 79, 114}
+\definecolor{draftred}{RGB}{169, 50, 38}
 
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[colorlinks=true,linkcolor=hspeblue,citecolor=hspeblue,urlcolor=hspeblue]{hyperref}
 \usepackage[nameinlink,noabbrev]{cleveref}
 
-% Compact section & caption spacing
-\titlespacing*{\section}{0pt}{5.5pt plus 1.5pt minus 1pt}{2.2pt plus 0.8pt}
-\titlespacing*{\subsection}{0pt}{4pt plus 1pt minus 1pt}{1.2pt plus 0.5pt}
+% Compact section & caption spacing (matching HSVC / HSPE V1)
+\titlespacing*{\section}{0pt}{6.5pt plus 2pt minus 1pt}{2.8pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{4.8pt plus 1.5pt minus 1pt}{1.6pt plus 0.5pt}
 \titleformat{\section}{\normalsize\bfseries}{\thesection.}{0.45em}{}
 \titleformat{\subsection}{\small\bfseries}{\thesubsection}{0.45em}{}
-\captionsetup{font=footnotesize,labelfont=bf,skip=2.5pt}
+\captionsetup{font=footnotesize,labelfont=bf,skip=3pt}
 
-\newcommand{\rowdiv}{\arrayrulecolor{black!20}\specialrule{0.3pt}{0.8pt}{0.8pt}\arrayrulecolor{black}}
+\newcommand{\rowdiv}{\arrayrulecolor{black!20}\specialrule{0.3pt}{0.9pt}{0.9pt}\arrayrulecolor{black}}
 \newcommand{\rowdivc}[1]{\arrayrulecolor{black!20}\cmidrule{#1}\arrayrulecolor{black}}
 \DeclareMathOperator{\STFT}{STFT}
+\DeclareMathOperator{\KL}{KL}
+
+\input{generated/metrics.tex}
 
 \hypersetup{
-  pdftitle={HSPE: Fast, Noise-Robust Harmonic-Spectral Pitch Estimation},
+  pdftitle={HSPE: Harmonic-Spectral Pitch Estimation for Degraded Audio and Streaming},
   pdfauthor={Pascal Aznar},
-  pdfkeywords={Pitch Estimation, Fundamental Frequency, Harmonic Stacking, Phase Coherence, ONNX, Real-Time Audio},
+  pdfkeywords={Pitch Estimation, Fundamental Frequency, Harmonic Stacking, Reverberation, Causal Streaming, ONNX},
 }
 
-\setlength{\textfloatsep}{5.5pt plus 1.5pt minus 1.5pt}
-\setlength{\dbltextfloatsep}{5.5pt plus 1.5pt minus 1.5pt}
-\setlength{\intextsep}{4.5pt plus 1.5pt minus 1.5pt}
+\setlength{\textfloatsep}{6.5pt plus 1.5pt minus 1.5pt}
+\setlength{\dbltextfloatsep}{6.5pt plus 1.5pt minus 1.5pt}
+\setlength{\intextsep}{5pt plus 1.5pt minus 1.5pt}
 \setlength{\parskip}{0pt}
 \renewcommand{\topfraction}{0.95}
 \renewcommand{\bottomfraction}{0.95}
@@ -63,265 +67,349 @@
 \twocolumn[
 \begin{@twocolumnfalse}
 \begin{center}
-  {\LARGE\bfseries HSPE: Fast, Noise-Robust Harmonic--Spectral Pitch Estimation\par}
-  \vspace{3.5pt}
-  {\normalsize Pascal Aznar \quad$\cdot$\quad AI Hispano\par}
+  {\LARGE\bfseries HSPE: Harmonic--Spectral Pitch Estimation\\for Degraded Audio and Streaming\par}
+  \vspace{4pt}
+  {\normalsize Pascal Aznar \quad$\cdot$\quad AI Hispano \quad$\cdot$\quad \texttt{\href{mailto:blaise@applio.org}{blaise@applio.org}}\par}
   \vspace{2pt}
   {\footnotesize
     \textbf{Code:} \href{https://github.com/IAHispano/HSPE}{\texttt{IAHispano/HSPE}} \enspace|\enspace
     \textbf{PyPI:} \href{https://pypi.org/project/hspe/}{\texttt{pip install hspe}} \enspace|\enspace
     \textbf{Weights:} \href{https://huggingface.co/IAHispano/HSPE}{\texttt{hf.co/IAHispano/HSPE}} \enspace|\enspace
-    \textbf{ONNX:} \texttt{HSPE} (4.49\,MB) \& \texttt{HSPE-Fast} (0.97\,MB)
+    \textbf{ONNX (V2):} \texttt{HSPE} (\vtwoOffMB\,MB) \& \texttt{HSPE-Fast} (\vtwoFastMB\,MB)
   \par}
+  \ifx\vtwoDraftNote\empty\else
+    \vspace{2pt}
+    {\footnotesize\color{draftred}\textbf{[\vtwoDraftNote]}\par}
+  \fi
 \end{center}
-\vspace{1.5pt}
+\vspace{2pt}
 \noindent\rule{\textwidth}{0.5pt}
-\vspace{-4.5pt}
+\vspace{-4pt}
 \begin{abstract}
 \noindent\small
-Monophonic fundamental frequency ($F_0$) estimation faces a persistent trade-off between robustness under severe noise and reverberation, single-core CPU speed, causal latency, and sub-10-cent pitch precision. We present \textbf{HSPE} (Harmonic--Spectral Pitch Estimation), a standalone 100\,Hz ($10$\,ms hop at 16\,kHz) neural pitch and voicing-confidence estimator spanning six octaves ($32.7$--$2134$\,Hz). HSPE combines hop-aligned multi-resolution STFTs ($30/60/120$\,ms), shift-equivariant rotated cross-spectrum phase coherence and instantaneous frequency deviation (zero \texttt{atan2}, bounded in {$[-1,1]$}), zero-multiply integer-bin harmonic--valley stacking, an AVX2 \texttt{NCHWc}-ReLU harmo-temporal TCN with temporal FiLM and frequency-subsampled recurrent context, and a Platt-calibrated multi-cue correctness head targeting $\Pr(\text{voiced}\wedge|\Delta f_0|\le 50\,\text{c})$. Across a local 12-tracker evaluation on \texttt{pitch-benchmark} v2.1 (10 corpora $\times$ $2^3$ degradations, 90 cells, 20,000 paired bootstrap draws, pinned 1-core CPU), \textbf{HSPE} (586\,k params, 4.49\,MB ONNX, 60\,h audio) achieves \textbf{0.8258 Pitch F1} ({$[0.8125,0.8380]$}, \textbf{11--0--0} unanimous dominance), \textbf{0.8681 Voicing F1}, \textbf{75.5\%} $<10$\,c, \textbf{0.20\%/0.11\%} octave errors, and \textbf{65.7$\times$\,RT} ($+4.12$\,pp over AstraF0, $+4.48$\,pp over SwiftF0, $+5.77$\,pp over RMVPE). Our strictly causal \textbf{HSPE-Fast} variant (123\,k params, 0.97\,MB ONNX, \textbf{40\,ms} lookahead) folds all causal pads into ONNX \texttt{Conv} nodes and adds a causal 64-GRU, cold-start training, and cross-resolution teacher distillation to rank \textbf{\#2 overall} at \textbf{0.8100 Pitch F1} (\textbf{10--1--0} dominance) and \textbf{270.6$\times$\,RT} ($1.78\times$ faster than SwiftF0), with zero-shot confirmation on 1,000 MIR-1K clips (\textbf{0.9140} / \textbf{0.8761} vs.\ SwiftF0 $0.8350$).
+Modern neural pitch estimators already cluster near $0.943$--$0.951$ Pitch F1 on clean, well-leveled studio audio, yet diverge sharply under room reverberation, compound background noise, musical accompaniment, and strict causal latency. At the same time, neural pitch architectures often accumulate specialized front-end and voicing modules without controlled ablations showing which components justify their compute, while recurrent context that suppresses reverberation tails introduces millisecond-scale lag on anechoic pitch glides. We present the current V2 release of \textbf{HSPE} (Harmonic--Spectral Pitch Estimation), developed by stripping the earlier V1 design down to a minimal single-STFT baseline and adding back each mechanism one step at a time on audited singer-disjoint splits. Integer-bin harmonic--valley slicing improves Pitch F1 by \ablHarmDelta\,pp while making inference $23\%$ faster and $16\%$ smaller, because it folds high-frequency harmonic energy onto pitch bins below $2.13$\,kHz. Deleting temporal FiLM, bilinear resizing, absolute dBFS level cues, and hand-crafted spectral voicing features from V1 costs zero accuracy. That simplification also removes V1's gain collapse across a $40$\,dB sweep ($<0.015$\,c pitch drift and $<0.0009$ confidence drift above the $10^{-7}$ floor). Inside the pitch backbone itself, unconstrained bidirectional recurrence drives \ablAsymDelta\,pp of overall gain (concentrated in reverberant rooms), and a training-only time-reversal consistency loss on clean audio cuts anechoic chirp lag down to \vtwoOffLag\,ms across all three probe bands at zero inference cost. Across 12 trackers on \texttt{pitch-benchmark} v2.1 (90 cells, 20,000 paired bootstrap draws), HSPE (V2, \vtwoOffMB\,MB ONNX) reaches \vtwoOffFOne{} Pitch F1 (\vtwoOffClean{} clean, \vtwoOffRoom{} room, \vtwoOffLag\,ms lag) at \vtwoOffSpeed$\times$\,RT on one CPU core, and scores \vtwoOffMir{} zero-shot on 1,000 MIR-1K singing clips. A paired stateful causal model, HSPE-Fast (V2, \vtwoFastMB\,MB, $40$\,ms lookahead), achieves \vtwoFastFOne{} Pitch F1 (\vtwoFastVsVoneDelta\,pp over V1.1 Fast) at \vtwoFastSpeed$\times$\,RT with zero streaming-versus-batch voicing disagreements across \vtwoFastStreamFrames{} frames.
 \end{abstract}
-\vspace{-4.5pt}
+\vspace{-4pt}
 \noindent\rule{\textwidth}{0.5pt}
-\vspace{3.5pt}
+\vspace{4pt}
 \end{@twocolumnfalse}
 ]
 
 \section{Introduction}
-Reliable fundamental frequency ($F_0$) and voicing tracking underpins speech analysis, singing transcription, prosody modeling, and neural audio synthesis. Practical extractors must maintain sub-10-cent pitch precision across wide vocal and instrumental registers under background noise, room reverberation, microphone filtering, and level swings---while running far faster than real time on one CPU core, and ideally with bounded causal latency for live audio.
+\label{sec:intro}
 
-Prior paradigms leave distinct gaps along this frontier. Classical DSP trackers---YIN~\citep{decheveigne2002yin}, pYIN~\citep{mauch2014pyin}, SWIPE~\citep{camacho2008swipe}, SHS~\citep{hermes1988shs}, RAPT~\citep{talkin1995rapt}, YAAPT~\citep{kasi2002yaapt}, Praat~\citep{boersma1993praat}, DIO~\citep{morise2016world}, and Harvest~\citep{morise2017harvest}---deliver sub-millisecond alignment and high speed ($42$--$861\times$\,RT) but collapse under reverberation and noise ($0.506$--$0.657$ Pitch F1 on \texttt{pitch-benchmark} v2.1~\citep{nieradzik2026pitchbenchmark}). Neural trackers raise robustness yet trade speed, latency, or register breadth: CREPE~\citep{kim2018crepe} ($0.4\times$\,RT), HarmoF0~\citep{wei2022harmof0} ($4.1\times$\,RT), PENN~\citep{morrison2023penn} ($4.7\times$\,RT), and RMVPE~\citep{wei2023rmvpe} ($11.8\times$\,RT, $\sim$90\,M params) remain CPU-heavy; self-supervised PESTO~\citep{riou2023pesto} ($14.4\times$\,RT) and SPICE~\citep{gfeller2020spice} lose micro-pitch accuracy ($38.3\%$ $<10$\,c for PESTO); FCPE~\citep{luo2025fcpe} ($33.0\times$\,RT) degrades under compound reverberant noise ($0.513$ on \texttt{scene+room+mic}); SwiftF0~\citep{nieradzik2025swiftf0} ($151.7\times$\,RT, $0.781$ F1) drops $>15$\,pp under room reverb; and AstraF0~\citep{kdaip2026astraf0} ($1.08$\,M params, $5{,}000$\,h audio, $320\times$\,RT) reaches $0.785$ F1 via $4\times$-downsampled non-causal context ($2.96$\,s lookahead) yet still loses on reverberant rooms ($0.791$) and high-register instruments (\texttt{URMP} $0.646$).
+Monophonic fundamental frequency ($F_0$) estimation provides the pitch contour behind voice conversion, singing transcription, vocal tuning, and speech prosody analysis. On clean, close-microphone recordings with nominal input levels, recent neural pitch trackers have largely converged: on the clean panel of \texttt{pitch-benchmark} v2.1~\citep{nieradzik2026pitchbenchmark}, models as different as SwiftF0~\citep{nieradzik2025swiftf0}, AstraF0~\citep{kdaip2026astraf0}, RMVPE~\citep{wei2023rmvpe}, and HSPE all land between $0.943$ and $0.951$ Pitch F1. The separation that actually affects downstream audio systems appears elsewhere. Room reverberation smears harmonic onsets and offsets; background noise and musical accompaniment mask weak fundamentals; unnormalized microphones drop $-40$\,dB below full scale; live applications demand bounded causal lookahead on a single CPU core.
 
-We introduce \textbf{HSPE} (Harmonic--Spectral Pitch Estimation), a standalone ONNX-native neural tracker advancing both offline and causal real-time frontiers via three contributions:
-\begin{enumerate}[leftmargin=1.2em,itemsep=0.2pt,topsep=1pt]
-  \item \textbf{Complex Harmonic--Valley Frontend \& ONNX Fusion (\Cref{sec:arch}):} Hop-aligned STFTs, zero-\texttt{atan2} rotated cross-spectrum phase coherence/IFD, and zero-multiply integer-bin harmonic--valley slicing feed an AVX2 \texttt{NCHWc}-ReLU harmo-temporal TCN with FiLM~\citep{perez2018film} and frequency-subsampled GRU context. Folding all causal \texttt{Pad} subgraphs directly into ONNX \texttt{Conv} attributes accelerates causal inference by $+48.6\%$ bit-identically.
-  \item \textbf{Audited Singer-Disjoint Study \& Causal Reverb Mechanism (\Cref{sec:data,sec:exp}):} A pre-registered 6-run paired study across three seeds proves unconstrained BiGRU beats time-reversal-symmetric BiGRU by $+0.549$\,pp ($95\%$ CI $[+0.325,+0.819]$\,pp) specifically on reverberant cells ($\approx +1.0$\,pp) because real room impulse decay is physically causal.
-  \item \textbf{Dual SOTA Frontier (\#1 Offline, \#2 Causal Live) (\Cref{sec:exp}):} Across 12 local trackers on \texttt{pitch-benchmark} v2.1, \textbf{HSPE} reaches \textbf{0.8258 Pitch F1} (\textbf{11--0--0} dominance, $65.7\times$\,RT) and strictly causal \textbf{HSPE-Fast} ($0.97$\,MB, $40$\,ms lookahead) reaches \textbf{0.8100 Pitch F1} (\textbf{10--1--0} dominance) at \textbf{270.6$\times$\,RT} ($1.78\times$ faster than SwiftF0), corroborated zero-shot on 1,000 MIR-1K~\citep{hsu2010mir1k} singing clips.
-\end{enumerate}
+Classical signal-processing estimators such as YIN~\citep{decheveigne2002yin}, pYIN~\citep{mauch2014pyin}, SWIPE~\citep{camacho2008swipe}, Praat~\citep{boersma1993praat}, and Harvest~\citep{morise2017harvest} execute fast with sub-millisecond timing alignment, but their short-window periodicity assumptions collapse when reverberation or additive noise disrupts stationarity. Neural trackers handle degraded audio much better, yet two recurring weaknesses remain across published systems. First, many architectures layer multi-scale spectral front ends, feature-wise modulation, and heuristic confidence cues without controlled ablations establishing which pieces matter. Second, recurrent layers that track pitch through decaying room echoes tend to bias frame timing forward on clean, rapid pitch glides.
 
-\section{Harmonic--Spectral Architecture}
-\label{sec:arch}
+External benchmarking of the original HSPE release on \texttt{pitch-benchmark} exposed both issues concretely~\citep{nieradzik2026pitchbenchmark}. Although HSPE V1 led the 90-cell degraded suite by over four percentage points, it trailed SwiftF0 slightly on clean audio ($0.9446$ vs.\ $0.9486$), showed $2.0$--$2.4$\,ms of chirp alignment lag, and carried unablated components including temporal FiLM~\citep{perez2018film} and six hand-designed voicing heuristics. In the same review, a one-line asymmetric confidence post-processor paired with a $2$\,ms pitch shift lifted SwiftF0's room reverberation score from $0.784$ to $0.808$, leaving open whether recurrent pitch backbones add real representational value beyond asymmetric confidence smoothing.
 
-HSPE operates on 16\,kHz mono audio at hop $H=160$ ($10$\,ms, $100$\,Hz) with exact zero-lag frame centers $t_k = kH/f_s$ (\Cref{fig:arch}).
+We answer those questions directly by rebuilding HSPE from a stripped single-STFT convolutional-recurrent baseline (\texttt{A0}) and measuring every architectural choice on identical singer-disjoint splits. Figure~\ref{fig:arch} summarizes the resulting HSPE V2 offline and causal streaming models alongside every component removed from V1. Controlled ablations pinpoint which mechanisms earn their compute: exact integer-bin harmonic--valley slicing adds \ablHarmDelta\,pp Pitch F1 while cutting parameter count by $16\%$ and speeding single-core CPU inference by $23\%$; rotated cross-spectrum phase coherence and instantaneous frequency deviation (IFD) add $+1.10$\,pp on zero-shot MIR-1K singing for $160$ parameters. Unconstrained bidirectional recurrence inside the pitch network then adds \ablAsymDelta\,pp overall (and $+1.5$ to $+2.3$\,pp under reverberation) even when the confidence head is already unconstrained. Conversely, deleting temporal FiLM, bilinear \texttt{Resize} ops, absolute dBFS inputs, and all hand-crafted spectral voicing cues costs nothing in accuracy, eliminates a $3.5$\,pp silence-gate bug on quiet recordings, and keeps predictions stable across a $40$\,dB gain sweep above the $10^{-7}$ numerical floor.
 
-\textbf{Hop-aligned multi-resolution STFT.}
-Offline HSPE computes three Hann STFTs of lengths $W\in\{480, 960, 1920\}$ ($30, 60, 120$\,ms $= \{3,6,12\}H$) via zero-Gather block reshaping and 2-stage Cooley--Tukey DFTs. Linear magnitudes warp via triangular filterbanks $\bm{F}^{(w)}$ onto a $B=36$ bins/octave log-frequency grid, $S^{(w)}_{r,t} = (\bm{F}^{(w)}|X^{(w)}_{\cdot,t}|)_r$ ($33.33$\,c/bin, $N_{\log}=286$ bins from $32.703$\,Hz to 8\,kHz; $N_p=219$ pitch bins to $2134$\,Hz). Per-frame RMS normalization $M^{(w)}_{r,t} = \log(S^{(w)}_{r,t}/(\mathrm{RMS}_t + 10^{-7}) + 10^{-4})$ ensures gain invariance ($-55$ to $0$\,dBFS), while raw log-RMS, spectral flatness, and sub-band energies ($<0.3$, $0.3$--$1.5$, $>1.5$\,kHz) route directly to the confidence head.
+To resolve the trade-off between reverberation tracking and anechoic timing alignment, we introduce a training-only clean-audio time-reversal KL penalty using exact frame-center-preserving waveform reversal. Because room-degraded training examples remain unconstrained while clean examples are regularized toward time-reversal symmetry, offline HSPE preserves reverberation accuracy while cutting maximum anechoic chirp lag to \vtwoOffLag\,ms across all \vtwoOffBands{} probe bands (including \vtwoOffBassLag\,ms on the $33$--$109$\,Hz bass sweep where SwiftF0, AstraF0, RMVPE, and V1 fail to lock) at zero inference cost. We pair this offline tracker with HSPE-Fast, a \vtwoFastMB\,MB strictly causal ONNX model ($40$\,ms lookahead, \vtwoFastSpeed$\times$\,RT on one CPU core) that exports explicit recurrent history states and extends causal peak-RMS memory to $1.28$\,s, achieving zero streaming-versus-batch disagreements across \vtwoFastStreamFrames{} vocal frames. Along with the final models, we document five negative or contrastive findings that shaped the release: frequency-pyramid downsampling, weight-tied symmetric pitch recurrence, over-parameterized dual-phase $160$-BiGRU scaling, heavy accompaniment mixing, and short causal peak-RMS windows.
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig_hspe_architecture.pdf}
-  \caption{\textbf{HSPE standalone architecture and signal flow ($100$\,Hz native output, $32.7$--$2134$\,Hz).} \textbf{(I)} Hop-aligned STFTs ($30/60/120$\,ms offline; single $60$\,ms fast) produce gain-invariant RMS log-magnitudes, shift-equivariant rotated cross-spectrum phase coherence/IFD (strictly in $[-1,1]$, zero \texttt{atan2}), auxiliary acoustic cues, and a zero-multiply integer-bin harmonic--valley stack. \textbf{(II)} AVX2 \texttt{NCHWc}-ReLU harmo-temporal TCN blocks with octave dilation ($d_f=B$) and temporal FiLM feed either a frequency-subsampled BiGRU (\texttt{HSPE}, 586\,k, $65.7\times$\,RT) or a \texttt{Pad$\to$Conv}-fused causal GRU (\texttt{HSPE-Fast}, 123\,k, $40$\,ms lookahead, $270.6\times$\,RT). \textbf{(III)} A 3-bin log-Hz local-softmax pitch head and Platt-calibrated multi-cue 1D confidence TCN output $(t, f_0, \mathrm{conf})$.}
+  \includegraphics[width=\textwidth]{figures/fig1_architecture.pdf}
+  \caption{Overview of HSPE (V2 Offline) and strictly causal HSPE-Fast (V2), with components removed from V1 listed beneath Stage~II. Both models operate natively at $100$\,Hz ($10$\,ms hop at $16$\,kHz) in standalone ONNX graphs with gain-invariant relative RMS contrasts.}
   \label{fig:arch}
 \end{figure*}
 
-\textbf{Shift-equivariant phase coherence \& IFD.}
-Harmonic partials exhibit coherent frame-to-frame phase advance while noise and late reverb decorrelate. From the $60$\,ms complex STFT $X_{l,t}$, we compute the magnitude-bounded adjacent cross-spectrum with zero \texttt{atan2} ops:
+\section{Related Work}
+\label{sec:related}
+
+Classical pitch estimators extract $F_0$ directly from waveform autocorrelation, cepstra, or subharmonic spectra. YIN~\citep{decheveigne2002yin}, pYIN~\citep{mauch2014pyin}, RAPT~\citep{talkin1995rapt}, Praat~\citep{boersma1993praat}, SWIPE~\citep{camacho2008swipe}, SHS~\citep{hermes1988shs}, YAAPT~\citep{kasi2002yaapt}, DIO~\citep{morise2016world}, and Harvest~\citep{morise2017harvest} require no training data and preserve sub-millisecond frame alignment, with SHS and Praat exceeding $450\times$\,RT on one CPU core. Under room reverberation or additive scene noise, however, late reflections fill inter-harmonic valleys and degrade single-frame periodicity, dropping their \texttt{pitch-benchmark} macro F1 into the $0.506$--$0.657$ range.
+
+Deep neural pitch trackers substantially outperform classical methods in noise by classifying log-frequency pitch bins from learned spectro-temporal features. CREPE~\citep{kim2018crepe}, HarmoF0~\citep{wei2022harmof0}, and PENN~\citep{morrison2023penn} operate on raw waveforms or constant-Q/harmonic spectrograms at $0.4$--$4.7\times$\,RT on CPU. Self-supervised trackers such as SPICE~\citep{gfeller2020spice} and PESTO~\citep{riou2023pesto} avoid labeled training data via pitch-shift equivariance, though PESTO trails supervised models in fine precision ($38.3\%$ within $10$\,cents on \texttt{pitch-benchmark}). For singing voice extraction in polyphonic music, RMVPE~\citep{wei2023rmvpe} combines a deep U-Net with a BiGRU ($\sim 90$\,M parameters, $11.8\times$\,RT), and FCPE~\citep{luo2025fcpe} replaces the heavy decoder with a linear Conformer ($33.0\times$\,RT) that still drops steeply under compound reverberation and noise ($0.513$ on \texttt{scene+room+mic}).
+
+Recent work has shifted toward single-core CPU efficiency without sacrificing noise tolerance. SwiftF0~\citep{nieradzik2025swiftf0} uses a compact 2D CNN on an STFT front end to reach $151.7\times$\,RT and $0.9486$ clean F1 with $0.92$\,ms chirp lag, yet its limited temporal receptive field drops over $15$\,pp under room reverberation ($0.784$). AstraF0~\citep{kdaip2026astraf0} trains a $1.08$\,M-parameter model on $5{,}000$\,h of ensemble-labeled audio with $4\times$ temporal downsampling, reaching $320\times$\,RT and $0.785$ macro F1; its $2.96$\,s non-causal context precludes low-latency streaming and its instrumental generalization lags on high-register classical recordings (\texttt{URMP} $0.646$). HSPE addresses both operating regimes from one ablated representation: an offline model that combines reverberation tolerance with $<1$\,ms all-band anechoic alignment (\vtwoOffLag\,ms across all three probe bands), and a stateful causal model under $1$\,MB that exceeds SwiftF0 in both speed and accuracy at $40$\,ms latency.
+
+\section{Method}
+\label{sec:method}
+
+Both HSPE (V2) models accept $16$\,kHz mono audio (resampled via \texttt{soxr} when needed) and output $100$\,Hz pitch and confidence sequences $(t_k, f_0(t_k), c(t_k))$ at hop $H=160$ samples ($10$\,ms), centered at $t_k = kH/f_s$ over six octaves ($32.703$--$2134$\,Hz). Figure~\ref{fig:arch} shows the complete signal flow. Below we walk through each module in execution order, stating the specific failure mode that motivates it, its exact computation, and the property it provides.
+
+\subsection{Gain-Invariant Multi-Resolution STFT and Silence Gating}
+\label{sec:stft}
+
+A pitch tracker should produce identical contours whether a microphone sits close to a singer at $-6$\,dBFS or far away at $-46$\,dBFS. In HSPE V1, two subtle design choices violated gain invariance: the runtime wrapper zeroed any waveform whose peak fell below $10^{-3}$ ($-60$\,dBFS), clipping quiet unnormalized recordings in \texttt{OSFGlottis} and creating a $3.50$\,pp gap between clean unnormalized audio ($0.9138$) and level-normalized audio ($0.9488$); meanwhile, raw frame dBFS values entered the confidence head directly.
+
+HSPE lowers the runtime silence floor to $10^{-5}$ ($-100$\,dBFS) and eliminates every absolute amplitude input from the network. Offline HSPE computes three hop-aligned Hann-windowed STFTs of lengths $W \in \{480, 960, 1920\}$ samples ($30, 60, 120$\,ms, exact integer multiples $\{3, 6, 12\}H$ so all three resolutions share identical zero-lag frame centers $t_k = kH/f_s$). Instead of relying on runtime-dependent FFT operators, each STFT reshapes framed audio into radix blocks and applies precomputed two-stage Cooley--Tukey DFT matrices, exporting purely into portable matrix-multiply ONNX ops. Linear magnitudes $|X^{(w)}_{\cdot,t}|$ then warp through unit-sum triangular filterbanks $\bm{F}^{(w)}$ onto a log-frequency grid $f_r = f_{\min} \cdot 2^{r/B}$ of $B=36$ bins per octave ($33.33$\,cents/bin, $N_{\log}=286$ bins from $32.703$\,Hz to $8$\,kHz, of which the lower $N_p=219$ bins cover candidate fundamentals up to $2134$\,Hz):
+\begin{equation}
+  M^{(w)}_{r,t} = \log\!\left(\frac{(\bm{F}^{(w)} |X^{(w)}_{\cdot,t}|)_r}{\mathrm{RMS}^{(w)}_t + 10^{-7}} + 10^{-4}\right),
+  \label{eq:logmag}
+\end{equation}
+where $\mathrm{RMS}^{(w)}_t$ is the per-frame root-mean-square spectral magnitude. Dividing by $\mathrm{RMS}^{(w)}_t$ inside the logarithm cancels any global scalar gain factor $\alpha$ before the first learned layer whenever $\alpha \mathrm{RMS}^{(w)}_t \gg 10^{-7}$. Combining three window lengths resolves fast vocal vibrato and pitch attacks at $30$\,ms while separating closely spaced bass harmonics below $100$\,Hz at $120$\,ms.
+
+\subsection{Zero-Multiply Harmonic--Valley Slicing}
+\label{sec:harm}
+
+Running 2D convolutions directly on a raw $286$-bin log-frequency spectrogram creates two inefficiencies. First, convolutional kernels have small local frequency spans and must stack many layers to compare a fundamental at $f_0$ against its fifth or eighth harmonic two to three octaves higher. Second, bins $219$ through $285$ ($2.13$--$8.0$\,kHz) never host a monophonic fundamental in our target range, yet full-grid 2D layers still spend $23\%$ of their floating-point operations filtering those bins.
+
+HSPE instead slices each warped spectrogram at integer bin offsets $\Delta_h = \mathrm{round}(B \log_2 h)$ for $11$ magnitude ratios $h \in \{0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8\}$ and $5$ phase ratios $h \in \{0.5, 1, 2, 3, 4\}$, packing aligned harmonic channels over only the $N_p=219$ pitch bins:
+\begin{equation}
+  H^{(w)}_{c, r, t} = M^{(w)}_{r + \Delta_{h_c},\, t}, \qquad r \in \{0, \dots, N_p - 1\},
+  \label{eq:harm}
+\end{equation}
+with zero padding whenever $r + \Delta_{h_c}$ falls outside $[0, N_{\log})$. At $B=36$, integer shifts align all $11$ ratios within $0.0$ to $2.2$\,cents using contiguous memory slicing and zero interpolation multiplies. Including half-integer inter-harmonic valleys ($0.5, 1.5, 2.5$) provides a direct discriminator against octave and subharmonic confusion: a true fundamental at $f_0$ carries energy at integer multiples while its valleys stay dark, whereas a false candidate at $f_0/2$ shifts integer energy onto odd channels and leaves even-multiple valleys misaligned. Folding the $2.13$--$8.0$\,kHz harmonic band into channels also shrinks the spatial frequency axis from $286$ to $219$, cutting both parameter count and CPU latency relative to an unstacked baseline (Section~\ref{sec:ablations}).
+
+\subsection{Rotated Cross-Spectrum Phase Coherence and IFD}
+\label{sec:phase}
+
+Log-magnitude spectra discard phase continuity across adjacent frames, which makes a stationary harmonic partial look similar to a local noise peak or diffuse reverberant tail of matching amplitude. Computing raw instantaneous frequency via \texttt{atan2} introduces branch-cut discontinuities at $\pm\pi$ and expensive transcendental ops on CPU.
+
+From complex STFT frames $X^{(w)}_{l,t}$, we compute the magnitude-normalized adjacent cross-spectrum and rotate it onto the warped log-frequency grid:
 \begin{equation}
 \begin{aligned}
-  U_{l,t} &= \frac{X^*_{l,t}\, X_{l,t+1}}{\max(|X_{l,t}|,\,|X_{l,t+1}|) + \varepsilon},\\
-  \tilde{C}_{r,t} &= \mathrm{clip}_{[-1,1]}\!\left(\frac{(\bm{F} C_{\cdot,t})_r}{S_{r,t}+\varepsilon}\, e^{-i\omega_r}\right),
+  U_{l,t} &= \frac{X^*_{l,t}\, X_{l,t+1}}{\max(|X_{l,t}|, |X_{l,t+1}|) + \varepsilon},\\
+  \tilde{C}_{r,t} &= \mathrm{clip}_{[-1,1]}\!\left(\frac{(\bm{F} C_{\cdot,t})_r}{(\bm{F}|X_{\cdot,t}|)_r + \varepsilon}\, e^{-i\omega_r}\right),
 \end{aligned}
   \label{eq:phase}
 \end{equation}
-where $C_{l,t}=\tfrac{1}{2}(U_{l,t-1}+U_{l,t})$ offline ($0$\,ms lag) or $C_{l,t}=U_{l,t-1}$ causally, $\bm{F}$ is the triangular log-frequency filterbank, and $\omega_r = 2\pi f_r H/f_s$ rotates \emph{after} warping. Since $|U_{l,t}|=\min(|X_{l,t}|,|X_{l,t+1}|)\le |X_{l,t}|$, $\tilde{C}_{r,t}\in[-1,1]^2$ is strictly bounded; a stationary tone at bin center $f_r$ maps to $(+1,0)$ across all octaves while $\Im\tilde{C}$ encodes signed IFD. Two energy-weighted global coherence scalars augment the confidence cues.
+where $C_{l,t} = \tfrac{1}{2}(U_{l,t-1} + U_{l,t})$ offline ($0$\,ms lag) or $C_{l,t} = U_{l,t-1}$ causally, $\varepsilon = 10^{-7}$, and $\omega_r = 2\pi f_r H / f_s$ is the nominal phase advance per hop at bin center $f_r$. Because $|U_{l,t}| = \min(|X_{l,t}|, |X_{l,t+1}|) \le |X_{l,t}|$, both real and imaginary parts of $\tilde{C}_{r,t}$ stay strictly bounded in $[-1, 1]$ with zero \texttt{atan2} calls. A stationary sinusoid at bin center $f_r$ maps to $(+1, 0)$ regardless of octave, a small frequency offset rotates energy smoothly into $\Im\tilde{C}_{r,t}$ (encoding signed sub-bin IFD), and uncorrelated noise averages toward $(0, 0)$. Rotating after filterbank warping keeps phase channels shift-equivariant across pitch bins. Offline HSPE extracts phase on the $60$\,ms window ($43$ total stacked input channels: $33$ magnitude across $30/60/120$\,ms plus $10$ real/imaginary phase), which tracks fast vibrato and bass chirps without introducing the sweep lag of a $120$\,ms phase window (Section~\ref{sec:negative}); causal HSPE-Fast computes causal phase on its single $60$\,ms window ($17$ stacked channels).
 
-\textbf{Zero-multiply harmonic--valley stack.}
-At $B=36$, integer shifts $\Delta_h = \mathrm{round}(B\log_2 h)$ align 11 magnitude ratios $h\in\{0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8\}$ ($33$\,ch) and 5 phase ratios $h\in\{0.5,1,2,3,4\}$ ($10$\,ch) within $0.0$--$2.2$\,cents via contiguous zero-padded slicing ($43\times 219\times T$), exposing inter-harmonic valleys ($0.5,1.5,2.5$) to suppress octave confusions without interpolation multiplies.
+\subsection{Simplified Backbone, Decoding, and Minimal Confidence Head}
+\label{sec:backbone}
 
-\textbf{NCHWc-ReLU backbone, offline BiGRU \& causal live variant.}
-Offline \texttt{tcn\_bigru} (585,955 params, $4.49$\,MB ONNX) stacks a factorized stem and six slim \texttt{Conv2d+BN+ReLU} \texttt{HarmoTemporalBlock} layers ($C=24$, $k_f\in\{7,5\}$ with exact-octave dilation $d_f=36$ in blocks 2/5, even-symmetric \texttt{TimeSymConv} with $d_t\in\{1,1,2,4,8,2\}$, block-4 Temporal Context FiLM~\citep{perez2018film}) into a \texttt{FrequencySubsampleBiGRU} ($4\times$ freq pool $\to$ 1-layer 96-hidden BiGRU $\to$ bilinear residual), contrasted against time-reversal-averaged \texttt{tcn\_bigru\_sym}, $\tfrac{1}{2}(G(x)+\mathrm{rev}(G(\mathrm{rev}(x))))$.
+Inspection of HSPE V1 revealed two sources of unnecessary complexity. In the backbone, block-4 temporal FiLM~\citep{perez2018film} added global gating paths and the recurrent bottleneck used non-learned bilinear \texttt{Resize} to restore frequency resolution, which blurs sharp pitch peaks across neighboring bins. In the confidence head, V1 concatenated six hand-crafted cues alongside absolute dBFS RMS: spectral flatness, three sub-band energies, logit peak-to-mean margin, octave competition, fifth competition, and energy-weighted global phase coherence.
 
-To beat SwiftF0 on \emph{both} speed and accuracy under bounded latency, \textbf{HSPE-Fast} (\texttt{tcn\_fast}, 122.8\,k params, $0.97$\,MB ONNX) fixes two bottlenecks of our $27.3$\,k BiGRU-free prototype (\texttt{RT-v1}, $0.726$ F1, $100.9\times$\,RT):
-(i)~\emph{ONNX \texttt{Pad$\to$Conv} fusion \& slim frontend:} Using one $60$\,ms STFT ($30$\,ms half-window), $B=24$ ($146$ bins), $9$ mag + $4$ phase harmonics ($17\times 146\times T$), $C=16$ (two AVX2 lanes), and 4 causal octave-dilated blocks ($d_t\in\{1,1,2,4\}$, $+10$\,ms tap on block 1 $\Rightarrow$ \textbf{40\,ms} lookahead), we fold all 9 causal \texttt{Pad} subgraphs into ONNX \texttt{Conv.pads} (bit-exact $0.0$ diff), eliminating \texttt{NCHWc} reorders for a \textbf{$+48.6\%$ speedup} to \textbf{270.6$\times$\,RT};
-(ii)~\emph{Causal GRU, cold-start \& cross-$B$ distillation:} A causal 1-layer 64-GRU ($0$\,ms lookahead) tracks reverb decay, $35\%$ true $t=0$ cold-start chunks fix left zero-padding on short clips, and linear log-Hz projection of frozen offline \texttt{HSPE} ($B=36\to 24$) clean-audio teacher probabilities (weight $0.35$) transfers high-SNR harmonic structure at zero inference cost.
+HSPE deletes every one of those components (noted beneath Stage~II of Figure~\ref{fig:arch}). A $1\times 1$ plus depthwise $(5,3)$ stem projects the $43$ input channels to $C=24$, feeding five full-resolution factorized harmo-temporal blocks. Rather than dense $k_f \times k_t$ 2D convolutions, each block factors spatial mixing into a depthwise frequency convolution ($k_f \in \{5, 7\}$), a depthwise temporal convolution ($k_t \in \{3, 5\}$, dilations $d_t \in \{1, 1, 2, 4, 8\}$), a $1\times 1$ pointwise mix with BatchNorm and ReLU, and a residual skip connection, which runs efficiently in AVX2 \texttt{NCHWc} layout. Blocks 2 and 5 set frequency dilation to an exact octave ($d_f = B = 36$ with $k_f=5$), so a single kernel directly compares $\{-2, -1, 0, +1, +2\}$ octaves around every candidate bin to suppress octave errors. Offline temporal depthwise kernels enforce even weight symmetry ($w_{\mathrm{sym}} = \tfrac{1}{2}(w + \mathrm{flip}(w))$), guaranteeing exact zero group delay across the entire convolutional trunk so timing asymmetry can arise only in the recurrent layer. Keeping full $219$-bin resolution through all five blocks prevents the sub-10-cent accuracy loss we observed under frequency downsampling (Section~\ref{sec:negative}).
 
-\textbf{Dual decoding, multi-cue confidence \& objective.}
-An $8$-ch projection predicts $N_p$ pitch logits $\bm{z}_t$ decoded via 3-bin ($\pm 1$) log-Hz local softmax. Because diagnostics showed voicing/rejection errors cause $62.5\%$ of remaining benchmark deficit (with the right pitch already predicted on $58.6\%$ of missed voiced frames), a 3-layer dilated 1D TCN ($32/24$\,ch, $d_t\in\{1,2,4\}$) ingests probability-attention and max-pooled features, negative entropy, logit peak-to-mean margin, octave and fifth competition, and auxiliary acoustic cues to predict correctness $c_t$ targeting $\mathbb{I}[\text{voiced}\wedge|\Delta f_0|\le 50\,\text{c}]$ plus auxiliary voicing $v_t$:
+Running a BiGRU directly over $219 \times 24 = 5{,}256$ features per frame would dominate CPU runtime. Instead, a strided $4\times$ frequency convolution compresses the $219$ bins to $55$ bins ($8$ channels, $440$ dims/frame) for a 2-layer $128$-hidden bidirectional GRU~\citep{cho2014gru}. Its hidden states project to $4C \times 55$ and unpack along frequency via learned 1D sub-pixel convolution (PixelShuffle~\citep{shi2016subpixel}, reshaping $[B, 4C, 55, T] \to [B, C, 220, T]$ and slicing to $219$ bins), restoring bin-sharp peaks with zero bilinear \texttt{Resize} nodes. After adding this recurrent residual back to the trunk, a single local ($d_f=1$) post-BiGRU refinement block feeds an $8$-channel projection and $1\times 1$ pitch head yielding logits $\bm{z}_t \in \mathbb{R}^{219}$. Continuous pitch is decoded by a 3-bin local softmax around the argmax bin $r^* = \arg\max_r z_{r,t}$:
 \begin{equation}
-  \mathcal{L} = \mathcal{L}_{\mathrm{CE}} + 0.35\mathcal{L}_{\mathrm{fine}} + 0.15\mathcal{L}_{\mathrm{vel}} + \mathcal{L}_{\mathrm{corr}} + 0.25\mathcal{L}_{\mathrm{voic}},
+  \hat{f}_0(t) = \exp\!\left(\sum_{j=-1}^{1} \frac{\exp(z_{r^*+j,\,t})}{\sum_{m=-1}^{1} \exp(z_{r^*+m,\,t})}\, \log f_{r^*+j}\right).
+  \label{eq:decode}
+\end{equation}
+Restricting expectation to $r^* \pm 1$ interpolates smoothly to sub-10-cent precision inside a $33.3$\,c bin while preventing secondary probability mass at $f_0/2$ or $2f_0$ from pulling $\hat{f}_0(t)$ into an out-of-tune midpoint between octaves.
+
+The minimal confidence head targets frame-level correctness $\Pr(\text{voiced}\wedge|\Delta f_0|\le 50\,\text{c})$ rather than raw voicing alone, so frames with octave or gross pitch errors receive low confidence instead of corrupting downstream synthesis. It ingests only four inputs: probability-weighted feature attention $\sum_r p_{r,t} \bm{h}_{r,t}$ ($8$ channels, where $p_t = \mathrm{softmax}(\bm{z}_t)$), negative distribution entropy $\sum_r p_{r,t}\log p_{r,t}$ (measuring spectral peak sharpness), three scale-invariant log-RMS contrasts, and a $24$-channel linear projection of the pitch BiGRU state. Each RMS contrast subtracts a reference from the $120$\,ms frame log-RMS $e_t$ (the clip mean, the clip maximum, or a $1.01$\,s centered moving average), telling the head whether a frame sits in speech energy or background floor without exposing absolute gain. A 1-layer $48$-hidden BiGRU maps these $36$ channels to correctness and auxiliary voicing logits, and post-hoc BFGS Platt scaling~\citep{platt1999probabilistic} fitted on held-out calibration clips aligns the default $\theta=0.50$ operating point without benchmark retuning. Because adding any constant $\log\alpha$ to $e_t$ cancels algebraically in all three contrasts and in Equation~\eqref{eq:logmag} whenever frame energy sits well above the $10^{-7}$ numerical floor, attenuating a continuous harmonic signal by $-40$\,dB changes exported ONNX predictions by $<0.015$\,cents in pitch and $<0.0009$ in confidence ($<0.011$\,c / $<0.0001$ offline; compared with $0.50$--$0.82$ confidence collapse in V1.1).
+
+\subsection{Reverberation Asymmetry and Clean-Audio Symmetry Regularization}
+\label{sec:sym}
+
+Room impulse responses are physically causal: direct sound arrives first, followed by decaying early and late reflections over $100$--$600$\,ms. An unconstrained BiGRU exploits this directional asymmetry to lock onto the direct-sound onset and ignore trailing reverberation. On clean, anechoic pitch glides, however, the same learned forward-backward asymmetry shifts pitch estimates slightly forward in time, producing $2.7$--$3.6$\,ms of lag on chirp probes. Enforcing hard time-reversal weight tying inside the pitch BiGRU (\texttt{SymSplitBiGRU}) eliminates the lag ($0.42$\,ms) at the cost of $1.5$--$2.3$\,pp on reverberation (Section~\ref{sec:ablations}).
+
+We break this trade-off during training without adding any inference operations. Anechoic pitch glides are statistically time-reversal symmetric, whereas reverberant rooms are not. On every non-reverberant, non-microphone-filtered example in a minibatch, we construct an exact frame-center-preserving time-reversed waveform. Specifically, for a clip producing $T$ frames at hop $H$, reversing samples $0 \dots (T-1)H$ and right-padding $H-1$ zeros aligns reversed frame $k$ to exact original frame center $t_{T-1-k}$ with $0.000$-sample error, avoiding the $(H-1)/f_s = 9.94$\,ms shift caused by naive full-array reversal. Passing both forward and reversed clean audio through the same network yields pitch distributions $p^{\text{fwd}}$ and $p^{\text{rev}}$, and we add the symmetric KL divergence:
+\begin{equation}
+  \mathcal{L}_{\mathrm{sym}} = \frac{1}{2}\Bigl(\KL\!\bigl(p^{\text{fwd}} \,\|\, \mathrm{rev}(p^{\text{rev}})\bigr) + \KL\!\bigl(\mathrm{rev}(p^{\text{rev}}) \,\|\, p^{\text{fwd}}\bigr)\Bigr)
+  \label{eq:sym}
+\end{equation}
+weighted by $\lambda_{\mathrm{sym}} = 0.50$ over voiced clean frames, alongside $50\%$ random time-reversal augmentation on clean training items. Reverberant items never enter $\mathcal{L}_{\mathrm{sym}}$. Section~\ref{sec:ablations} shows that this penalty must be active from random initialization: warm-starting it for 15 epochs on a converged asymmetric model fails to unwind the ingrained timing bias ($2.57$\,ms mid-band, $4.27$\,ms bass), whereas training from scratch cuts lag across all three chirp bands to \vtwoOffLag\,ms (\vtwoOffBassLag\,ms bass, \vtwoOffMidLag\,ms mid, \vtwoOffHighLag\,ms high) while preserving reverberation accuracy.
+
+\subsection{Stateful Causal Streaming: HSPE-Fast}
+\label{sec:fast}
+
+Live pitch tracking for real-time voice conversion, singing feedback, and instrument tuners imposes four simultaneous constraints: low algorithmic lookahead ($\le 40$\,ms), sub-megabyte memory footprint, high single-core CPU throughput, and identical outputs whether audio arrives in $10$\,ms live packets or offline batches.
+
+HSPE-Fast uses a single $60$\,ms STFT ($30$\,ms half-window), $B=24$ bins/octave ($146$ pitch bins), $9$ magnitude plus $4$ causal phase ratios ($17$ channels), and four causal $C=16$ harmo-temporal blocks ($d_t \in \{1, 1, 2, 4\}$) with one $+10$\,ms future tap in block 1, fixing total algorithmic lookahead at exactly $40$\,ms. At ONNX export, all causal \texttt{Pad} subgraphs fold directly into native \texttt{Conv.pads} attributes to avoid \texttt{NCHWc} memory reorders on AVX2 CPUs. A 1-layer causal $64$-hidden GRU with $4\times$ PixelShuffle upsampling replaces the offline BiGRU, followed by one causal post block and a 3-layer causal 1D confidence TCN ($24$ channels, zero FiLM, zero hand-crafted cues).
+
+Two engineering fixes distinguish HSPE-Fast from earlier causal prototypes. First, to prevent recurrent state resets when streaming ring buffers drop old audio, the exported ONNX graph exposes an optional \texttt{history} initializer (defaulting to an empty tensor for batch calls) and returns per-frame GRU \texttt{states}; the streaming wrapper retains committed GRU states up to the lookahead boundary while keeping \texttt{soxr} resampler state alive across pushes. Second, an early causal V2 run using a $0.64$\,s causal peak-RMS window forgot prior speech amplitude during pauses longer than $0.64$\,s, inflating false-positive voicing on quiet backgrounds. Extending the causal RMS contrasts to a $1.28$\,s causal maximum pool plus $1.28$\,s and $0.32$\,s causal averages (updating the convolutional left context to $151$ frames) eliminates pause false positives while keeping bit-exact streaming parity. During training, HSPE-Fast sees $25\%$ true $t=0$ cold-start chunks so short utterances do not fail on zero-padded left history. It also distills clean-audio pitch probabilities from a frozen high-capacity V2 offline teacher (\texttt{Dual-Phase 160}, $1.73$\,M params, weight $0.35$) via a mass-preserving linear matrix that projects each $B=36$ teacher bin onto its two bracketing $B=24$ student bins in log-Hz, transferring multi-resolution harmonic accuracy at zero inference cost.
+
+\subsection{Objective and High-\texorpdfstring{$F_0$}{F0}-Gated Roughness Augmentation}
+\label{sec:loss}
+
+Both models minimize a multi-term loss over $100$\,Hz frames:
+\begin{equation}
+\begin{aligned}
+  \mathcal{L} &= \mathcal{L}_{\mathrm{CE}} + 0.35\mathcal{L}_{\mathrm{fine}} + 0.15\mathcal{L}_{\mathrm{vel}} + 0.20\mathcal{L}_{\mathrm{sF1}} \\
+  &\quad + \mathcal{L}_{\mathrm{corr}} + 0.25\mathcal{L}_{\mathrm{voic}} + \lambda_{\mathrm{sym}}\mathcal{L}_{\mathrm{sym}}.
+\end{aligned}
   \label{eq:loss}
 \end{equation}
-combining 2-bin linear log-Hz CE, local-softmax fine-cents Huber ($\delta=10$\,c), pitch-velocity Huber ($|\Delta f_{\mathrm{gt}}|<300$\,c), and BCE on $c_t,v_t$. Training uses AdamW (BF16, batch 16, 12,000 $1.6$\,s chunks/epoch + $2.0$\,s pre-context, 5-ep warmup + final-35\% cosine decay), final-20\% SWA~\citep{izmailov2018swa}, 100-batch BN recalibration, and BFGS Platt calibration~\citep{platt1999probabilistic} of $c_t$ on held-out calibration clips.
+Each term targets a distinct error mode. Two-bin linear log-Hz cross-entropy ($\mathcal{L}_{\mathrm{CE}}$) splits target mass linearly between the two bins bracketing continuous $\log f_{\mathrm{gt}}$, avoiding grid-quantization bias. Fine-cents Huber loss ($\mathcal{L}_{\mathrm{fine}}$, $\delta=10$\,c on frames within $150$\,c) supervises the continuous 3-bin softmax decode in Equation~\eqref{eq:decode} directly so sub-bin interpolation stays unbiased, while pitch-velocity Huber loss ($\mathcal{L}_{\mathrm{vel}}$) penalizes frame-to-frame derivative errors on smooth voiced segments ($|\Delta f_{\mathrm{gt}}| < 300$\,c) to tighten vibrato tracking without blurring melodic leaps. On the confidence branch, $\mathcal{L}_{\mathrm{corr}}$ and $\mathcal{L}_{\mathrm{voic}}$ apply binary cross-entropy to correctness ($y^{\mathrm{corr}}_t = \mathbb{I}[\text{voiced}\wedge|\Delta f_0|\le 50\,\text{c}]$) and auxiliary voicing ($y^{\mathrm{voic}}_t$), while the differentiable soft Pitch-F1 loss $\mathcal{L}_{\mathrm{sF1}} = 1 - (2\sum_t c_t y^{\mathrm{corr}}_t + \varepsilon)/(\sum_t c_t + \sum_t y^{\mathrm{voic}}_t + \varepsilon)$ aligns threshold behavior directly with the evaluation metric.
 
-\section{Audited Data, Splits \& Evaluation Protocol}
+Log-compressed harmonic-valley representations can snap to $f_0/2$ or $f_0/3$ when rough or belted singing introduces faint period-2 or period-3 vocal fold subharmonics ($-16$ to $-25$\,dB below the main harmonic series). To simulate this on GPU without altering target pitch $f_0$, we integrate ground-truth phase $\phi(t) = \phi_0 + \frac{2\pi}{f_s}\int (f_0(t)/k)\,dt$ in float64 and modulate voiced waveforms by $1 + g(t)\,d\,(\cos\phi + r_2\cos 2\phi)$ plus an optional faint undertone at $f_0/k$, where $g(t)$ applies $30$\,ms raised-cosine burst gates to model partial rough passages. HSPE V1.1 applied this augmentation ungated across all pitches, cutting simulated high-note $f_0/3$ errors from $72.1\%$ to $0.00\%$ yet slightly degrading naturally creaky low-pitched vocal fry ($<200$\,Hz), where subharmonics are perceptually ambiguous. HSPE V2 gates modulation ($p=0.12$, $65\%$ period-3 share, max depth $d=0.28$, max undertone $0.03$) to $f_0 \ge 270/275$\,Hz for $k=2$ and $f_0 \ge 280$\,Hz for $k=3$, targeting upper-register roughness without penalizing low-register creak.
+
+\section{Data, Splits, and Evaluation Protocol}
 \label{sec:data}
 
-\textbf{Corpora \& split audit.}
-HSPE trains on 8 corpora ($\approx 60$\,h): EGG speech (\texttt{PTDB-TUG}~\citep{pirker2011ptdb} 12\%, \texttt{MOCHA-TIMIT}~\citep{wrench2000mocha} 12\%, \texttt{CMU Arctic}~\citep{kominek2004cmuarctic} 12\%), solo singing (\texttt{VocalSet}~\citep{wilkins2018vocalset} 13\%, \texttt{GTSinger}~\citep{zhang2024gtsinger} 16\%), exact-$F_0$ synthetic vocals spanning $34$--$2070$\,Hz (\texttt{SynthSing} 13\%), and instruments/stems (\texttt{MDB-stem-synth}~\citep{salamon2017mdbstemsynth} 14\%, \texttt{NSynth}~\citep{engel2017nsynth} 8\%). Both real singing corpora enforce strict \textbf{16 train / 2 cal / 2 val singer-disjoint splits}, and \textbf{63 cross-partition \texttt{SynthSing} derivatives} (across 814 verified speech donors) are excluded, yielding \textbf{28,095 train / 1,051 cal / 1,068 val clips} (30,214 unique PCMs). Decoded FLAC MD5 audits confirm \textbf{zero exact recording matches} against all 3,395 \texttt{pitch-benchmark} waveforms, and MIR-1K vocals are strictly excluded from training and calibration.
+Training uses eight public corpora totaling roughly $60$\,h of audio: electroglottograph (EGG) speech from \texttt{PTDB-TUG}~\citep{pirker2011ptdb} ($12\%$), \texttt{MOCHA-TIMIT}~\citep{wrench2000mocha} ($12\%$), and \texttt{CMU Arctic}~\citep{kominek2004cmuarctic} ($12\%$); solo singing from \texttt{VocalSet}~\citep{wilkins2018vocalset} ($13\%$) and \texttt{GTSinger}~\citep{zhang2024gtsinger} ($16\%$); exact-$F_0$ synthetic singing spanning $34$--$2070$\,Hz (\texttt{SynthSing}, $13\%$); and instrumental stems from \texttt{MDB-stem-synth}~\citep{salamon2017mdbstemsynth} ($14\%$) and \texttt{NSynth}~\citep{engel2017nsynth} ($8\%$). Both singing datasets enforce strict $16$ train / $2$ calibration / $2$ validation singer-disjoint partitions, and $63$ \texttt{SynthSing} derivatives sharing speech donors with calibration or validation partitions are removed, leaving $28{,}095$ train, $1{,}051$ calibration, and $1{,}068$ validation clips ($30{,}214$ unique PCMs). Decoded FLAC MD5 audits verify zero overlap with all $3{,}395$ waveforms in \texttt{pitch-benchmark}, and \texttt{MIR-1K} is excluded from training and calibration.
 
-\textbf{GPU $2^3$ augmentation \& evaluation transparency.}
-Exact resampling pitch-shifts ($p=0.45$, $\alpha\in[0.72,1.42]$) precede full $2^3$ GPU degradations from the official \texttt{pitch-benchmark} train pools (\texttt{LibriSpeech}, \texttt{TAU2019}, \texttt{MUSDB18}, \texttt{simulated\_rirs}, colored noise at $\mathrm{SIR}\in[-6,18]$\,dB, HPFs to $420$\,Hz, saturation, MP3, peak $-38$ to $-3$\,dBFS)---strictly disjoint from all 10 eval corpora and eval pools (\texttt{DEMAND}, \texttt{AISHELL-3}, \texttt{MIR-1K}, \texttt{OpenAIR}, \texttt{real\_rirs}). Matching \texttt{pitch-benchmark}'s official train pipeline is apples-to-apples with SwiftF0 while giving a degradation-taxonomy advantage over trackers trained elsewhere; we therefore report uncalibrated $\theta=0.50$ alongside $\theta^*$ and verify zero-shot transfer on all 1,000 \texttt{MIR-1K}~\citep{hsu2010mir1k} clips (19 singers; clean, $+10, +5, 0$\,dB karaoke; \texttt{mir\_eval}~\citep{raffel2014mireval}). Primary evaluation runs all 10 \texttt{pitch-benchmark} v2.1 corpora~\citep{nieradzik2026pitchbenchmark,li2019urmp,bittner2021vocadito} $\times$ 9 conditions (90 cells, 0 failures, 20,000 bootstrap draws), idle 1-core Ryzen 5 5600 speed, and chirp probing.
+On-the-fly GPU augmentations start with exact resampling pitch shifts ($p=0.45$, factor $\alpha \in [0.72, 1.42]$), slow gain swells ($p=0.20$), and singing-over-accompaniment mixing from \texttt{MUSDB18} ($p=0.18$ offline, $p=0.22$ fast). Audio then passes through the official \texttt{pitch-benchmark} $2^3$ training degradation pools: \texttt{LibriSpeech}, \texttt{TAU2019}, \texttt{MUSDB18}, \texttt{simulated\_rirs}, and colored noise at $\mathrm{SIR} \in [-6, 18]$\,dB, followed by high-pass filters up to $420$\,Hz, soft clipping, MP3 compression, and level scaling from $-38$ to $-3$\,dBFS. These pools are strictly disjoint from the \texttt{pitch-benchmark} evaluation corpora and evaluation degradation pools (\texttt{DEMAND}, \texttt{AISHELL-3}, \texttt{MIR-1K}, \texttt{OpenAIR}, \texttt{real\_rirs}).
 
-\begin{table*}[b]
+Training on \texttt{pitch-benchmark}'s official degradation pools provides an apples-to-apples setup with SwiftF0~\citep{nieradzik2025swiftf0}, though it gives an inherent taxonomy advantage over models trained elsewhere (such as RMVPE, FCPE, or AstraF0). To check that gains generalize beyond one benchmark taxonomy, we report uncalibrated default $\theta=0.50$ scores alongside threshold-selected $\theta^*$ scores, and evaluate zero-shot transfer on all $1{,}000$ \texttt{MIR-1K}~\citep{hsu2010mir1k} karaoke clips ($19$ unseen singers across clean, $+10$, $+5$, and $0$\,dB accompaniment SNRs using \texttt{mir\_eval}~\citep{raffel2014mireval} at frozen $\theta=0.50$). We also track held-out natural singing techniques (\texttt{VocalSet vocal\_fry} and \texttt{lip\_trill}, \texttt{GTSinger Pharyngeal}) plus a 50-clip simulated roughness suite. Primary \texttt{pitch-benchmark} v2.1 runs cover all 10 corpora~\citep{nieradzik2026pitchbenchmark,li2019urmp,bittner2021vocadito} $\times$ 9 conditions (90 cells, 0 failures, 20,000 paired bootstrap draws), idle single-core AMD Ryzen 5 5600 CPU speed, and the 3-band chirp alignment probe.
+
+\begin{table*}[t]
 \centering
-\caption{\textbf{Full local 12-tracker evaluation on \texttt{pitch-benchmark} v2.1} (10 corpora $\times$ $2^3$ degraded conditions, 90 matched cells, 0 failures, 20,000 paired bootstrap draws, pinned idle 1-core AMD Ryzen 5 5600 CPU speed). \textbf{HSPE} ($586$\,k, $4.49$\,MB) ranks \textbf{\#1} with unanimous \textbf{11--0--0} dominance; strictly causal \textbf{HSPE-Fast} ($123$\,k, $0.97$\,MB, $40$\,ms lookahead) ranks \textbf{\#2} with \textbf{10--1--0} dominance at \textbf{270.6$\times$\,RT} ($1.78\times$ faster than SwiftF0).}
-\label{tab:main}
+\caption{Controlled architectural ablation ladder on \texttt{pitch-benchmark} v2.1 (90 matched cells, 20,000 paired bootstrap draws), MIR-1K (1,000 clips, $\theta=0.50$), 3-band chirp probe, ONNX size, and single-core Ryzen 5 5600 speed. Every step uses identical singer-disjoint splits and seed $137$; bold paired $\Delta$ values exclude zero at $95\%$ confidence. \texttt{HSPE (V2)} tracks all 3 chirp bands within \vtwoOffLag\,ms (\vtwoOffBassLag/\vtwoOffMidLag/\vtwoOffHighLag\,ms). Contrastive and rejected variants appear below; $^\dagger$\texttt{Dual-Phase 160} achieves \dualMidLag/\dualHighLag\,ms on $109$--$1200$\,Hz but incurs \dualLag\,ms on the $33$--$109$\,Hz bass sweep.}
+\label{tab:ablation}
 \scriptsize
-\setlength{\tabcolsep}{3.1pt}
+\setlength{\tabcolsep}{3.3pt}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lrrrrrrrrrrr@{}}
-\toprule
-\textbf{Tracker} & \textbf{Pitch F1@50c $\uparrow$ [95\% CI]} & \textbf{Voic.\ F1 $\uparrow$} & \textbf{Clean $\uparrow$} & \textbf{Room $\uparrow$} & \textbf{S+R+M $\uparrow$} & \textbf{$<$10c $\uparrow$} & \textbf{$<$25c $\uparrow$} & \textbf{Oct $\uparrow/\downarrow$ $\downarrow$} & \textbf{Lag (ms) $\downarrow$} & \textbf{1-Core $\times$RT $\uparrow$} & \textbf{Dom.\ (W--L--U)} \\
-\midrule
-\rowcolor{hspeblue!6}
-\textbf{HSPE} & \textbf{0.8258} [0.8125, 0.8380] & \textbf{0.8681} & 0.9446 & \textbf{0.8690} & \textbf{0.6982} & \textbf{75.5\%} & \textbf{88.8\%} & \textbf{0.20 / 0.11\%} & 2.43 & 65.7 $\pm$ 0.5 & \textbf{11--0--0} \\
-\rowdiv
-\rowcolor{hspeblue!6}
-\textbf{HSPE-Fast} & 0.8100 [0.7965, 0.8224] & 0.8569 & 0.9467 & 0.8573 & 0.6664 & 71.5\% & 87.2\% & 0.25 / 0.23\% & 10.23 & 270.6 $\pm$ 2.2 & 10--1--0 \\
-\rowdiv
-AstraF0~\citep{kdaip2026astraf0} & 0.7846 [0.7681, 0.8009] & 0.8408 & 0.9436 & 0.7908 & 0.6286 & 69.8\% & 85.1\% & 0.26 / 0.16\% & 0.72 & 320.0 $\pm$ 1.9 & 7--2--2 \\
-\rowdiv
-SwiftF0~\citep{nieradzik2025swiftf0} & 0.7810 [0.7680, 0.7948] & 0.8441 & \textbf{0.9486} & 0.7840 & 0.6275 & 67.7\% & 84.8\% & 0.34 / 0.42\% & 0.92 & 151.7 $\pm$ 0.4 & 7--2--2 \\
-\rowdiv
-RMVPE~\citep{wei2023rmvpe} & 0.7680 [0.7517, 0.7832] & 0.8371 & 0.9430 & 0.7864 & 0.5913 & 68.5\% & 83.3\% & 0.76 / 0.52\% & 0.30 & 11.8 $\pm$ 0.2 & 7--2--2 \\
-\rowdiv
-FCPE~\citep{luo2025fcpe} & 0.7280 [0.7117, 0.7424] & 0.8123 & 0.9347 & 0.7437 & 0.5128 & 66.0\% & 82.1\% & 0.73 / 1.02\% & 1.34 & 33.0 $\pm$ 0.3 & 6--5--0 \\
-\rowdiv
-PESTO~\citep{riou2023pesto} & 0.6804 [0.6631, 0.6971] & 0.8504 & 0.8679 & 0.6739 & 0.4854 & 38.3\% & 71.3\% & 3.39 / 0.80\% & 2.34 & 14.4 $\pm$ 0.0 & 5--6--0 \\
-\midrule
-SHS~\citep{hermes1988shs} & 0.6572 [0.6402, 0.6716] & 0.7727 & 0.8943 & 0.6748 & 0.4540 & 58.7\% & 79.0\% & 1.43 / 1.65\% & 0.41 & \textbf{860.8 $\pm$ 26.6} & 3--7--1 \\
-\rowdiv
-Praat~\citep{boersma1993praat} & 0.6506 [0.6343, 0.6671] & 0.8146 & 0.9249 & 0.7056 & 0.4159 & 57.1\% & 70.7\% & 0.40 / 4.47\% & \textbf{0.01} & 452.0 $\pm$ 1.8 & 3--7--1 \\
-\rowdiv
-Harvest~\citep{morise2017harvest} & 0.5999 [0.5840, 0.6143] & 0.7817 & 0.8261 & 0.6113 & 0.4037 & 56.2\% & 71.8\% & 0.64 / 0.68\% & 0.21 & 9.4 $\pm$ 0.1 & 2--9--0 \\
-\rowdiv
-DIO~\citep{morise2016world} & 0.5599 [0.5409, 0.5773] & 0.7097 & 0.8804 & 0.6366 & 0.2882 & 53.5\% & 70.2\% & 1.67 / 1.07\% & 0.05 & 121.0 $\pm$ 4.9 & 1--10--0 \\
-\rowdiv
-pYIN~\citep{mauch2014pyin} & 0.5063 [0.4822, 0.5247] & 0.6558 & 0.6784 & 0.6048 & 0.3360 & 52.2\% & 71.5\% & 0.53 / 1.77\% & 0.80 & 42.3 $\pm$ 1.1 & 0--11--0 \\
-\bottomrule
-\multicolumn{12}{@{}l@{}}{\scriptsize Default $\theta=0.50$ without benchmark calibration: HSPE $0.8218$ ($-0.40$\,pp vs.\ $\theta^*=0.40$); HSPE-Fast $0.8099$ ($-0.01$\,pp vs.\ $\theta^*=0.45$); AstraF0 $0.7686$ ($-1.60$\,pp vs.\ $\theta^*=0.30$).}
-\end{tabular}%
+\input{generated/table_ablation.tex}
 }
 \end{table*}
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig_pareto_and_robustness.pdf}
-  \caption{\textbf{Speed--accuracy Pareto frontier and acoustic robustness on \texttt{pitch-benchmark} v2.1.} \textbf{(a)} 1-core CPU speed ($\times$RT, log) vs.\ macro Pitch F1@50c across 12 local trackers (filled) and published v2.1 refs (hollow~\citep{nieradzik2026pitchbenchmark}): \textbf{HSPE} ($0.826$, $65.7\times$) and causal \textbf{HSPE-Fast} ($0.810$, $270.6\times$) jointly dominate the Pareto frontier. \textbf{(b)} Macro Pitch F1 across the $2^3$ matrix ($+6.6$--$8.5$\,pp margins under reverb/compound noise).}
-  \label{fig:pareto}
+  \includegraphics[width=\textwidth]{figures/fig2_ablation_and_lag.pdf}
+  \caption{(a) Controlled ablation progression from minimal baseline \texttt{A0} to \texttt{HSPE (V2)} with $95\%$ bootstrap intervals and step-wise paired deltas (* denotes $95\%$ CI excluding zero); dashed red line marks the negative frequency-pyramid experiment. (b) Room reverberation Pitch F1 versus maximum anechoic chirp lag across symmetric, unconstrained, warm-started, and scratch-regularized runs; dashed navy arc shows clean-symmetry KL pulling \texttt{HSPE (V2)} inside the $<1$\,ms zone across all three probe bands (\vtwoOffLag\,ms).}
+  \label{fig:ablation}
 \end{figure*}
 
-\section{Experiments and Results}
+\section{Experiments and Analysis}
 \label{sec:exp}
 
-\textbf{12-tracker \texttt{pitch-benchmark} v2.1 comparison (\Cref{tab:main}, \Cref{fig:pareto}).}
-\textbf{HSPE} (\texttt{tcn\_bigru}, 65 epochs, 13-ep SWA, seed 137) attains \textbf{0.8258 Pitch F1} ($[0.8125,0.8380]$) with unanimous \textbf{11--0--0} statistical dominance: $+1.58$\,pp over \texttt{HSPE-Fast} ($[+0.96,+2.20]$), \textbf{$+4.12$\,pp over AstraF0} ($[+2.83,+5.36]$, using $1.84\times$ fewer params and $\sim 83\times$ less training audio), \textbf{$+4.48$\,pp over SwiftF0} ($[+3.52,+5.26]$), \textbf{$+5.77$\,pp over RMVPE} ($[+4.61,+7.00]$), and $+9.78$\,pp over FCPE. At $65.7\pm 0.5\times$\,RT on 1 CPU core, HSPE runs $5.6\times$ faster than RMVPE, $4.6\times$ faster than PESTO, and $2.0\times$ faster than FCPE (PyTorch--ONNX diff $0.0018$\,c / $0.0$ conf).
+\subsection{Controlled Component Ablations}
+\label{sec:ablations}
 
-Three gains stand out: (i)~\textbf{reverberation \& compound noise}---while top trackers cluster near $0.943$--$0.949$ on \texttt{clean}, HSPE leads \texttt{room}/\texttt{room+mic} by $+7.8$--$8.5$\,pp ($0.8690/0.8697$ vs.\ AstraF0 $0.7908/0.7959$, RMVPE $0.7864/0.7849$, SwiftF0 $0.7840/0.7831$) and \texttt{scene+room+mic} by $+7.0$--$18.5$\,pp ($0.6982$ vs.\ AstraF0 $0.6286$, SwiftF0 $0.6275$, RMVPE $0.5913$); (ii)~\textbf{micro-pitch \& octave stability}---HSPE leads all 12 trackers at $<10$\,c ($75.5\%$) and $<25$\,c ($88.8\%$), cutting octave errors to $0.20\%/0.11\%$; and (iii)~\textbf{corpus breadth}---HSPE beats AstraF0 on 8/10 corpora (\texttt{URMP} $0.893$ vs.\ $0.646$, $+24.7$\,pp; \texttt{Bach10Synth} $0.924$ vs.\ $0.835$; \texttt{Vocadito} $0.898$ vs.\ $0.867$), trailing AstraF0 only on speech \texttt{AVID} ($0.752$ vs.\ $0.792$) and \texttt{KEELE} ($0.790$ vs.\ $0.801$).
+Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} trace each component from the minimal baseline \texttt{A0} up to \texttt{HSPE}, holding splits, seed ($137$), augmentation pipeline, and optimizer constant. Baseline \texttt{A0} uses a single $60$\,ms STFT log-magnitude spectrogram, four $C=16$ blocks, weight-tied time-reversal-symmetric \texttt{SymSplitBiGRU} on pitch, and the minimal gain-invariant confidence head, scoring $0.8049$ Pitch F1 at $114.1\times$\,RT with $0.42$\,ms chirp lag.
 
-\textbf{Causal streaming (\texttt{HSPE-Fast}, \Cref{tab:main,tab:abl}).}
-Our \texttt{tcn\_fast} redesign ($122.8$\,k params, $0.97$\,MB ONNX, strict \textbf{40\,ms} lookahead, $0.0022$\,c ONNX diff) jumps \textbf{$+8.39$\,pp} over \texttt{RT-v1} ($0.7261\to\mathbf{0.8100}$, cold-start \texttt{APLAWD} $0.418\to 0.775$ and \texttt{SVD} $0.588\to 0.781$) while running \textbf{$2.68\times$ faster} at \textbf{270.6$\pm$2.2$\times$\,RT} ($1.78\times$ faster than SwiftF0, $74\times$ lower latency than AstraF0's $2.96$\,s context). It achieves \textbf{10--1--0} dominance---beating AstraF0 by $+2.54$\,pp ($[+1.38,+3.66]$), SwiftF0 by $+2.90$\,pp ($[+2.06,+3.53]$), and RMVPE by $+4.20$\,pp ($[+3.22,+5.21]$)---with $0.8099$ F1 at uncalibrated $\theta=0.50$ and streaming-vs.-batch parity within $0.0006$\,Hz ($1$\,s) / $0.29$\,c ($4$\,s).
+Adding exact integer-bin harmonic--valley slicing (\texttt{A0} $\to$ \texttt{A1}) produces a simultaneous win in accuracy, model size, and CPU speed. Pitch F1 climbs by \ablHarmDelta\,pp (\ablHarmCI), $<10$\,c precision rises $1.0$\,pp, and simulated $-18$\,dB period-2 subharmonic RPA jumps from $39.1\%$ to $76.1\%$. At the same time, shrinking the spatial frequency grid from $286$ to $219$ cuts parameters by $16\%$ ($543$\,k $\to$ $456$\,k, $4.28 \to 3.73$\,MB) and accelerates single-core CPU inference by $23\%$ ($114.1\times \to 139.8\times$\,RT).
+
+Adding rotated cross-spectrum phase coherence and IFD on the $60$\,ms window (\texttt{A1} $\to$ \texttt{A2}) adds only $160$ parameters ($+0.02$\,MB). Although the macro \texttt{pitch-benchmark} gain (\ablPhaseDelta\,pp) has a wide confidence interval, uncalibrated default-threshold F1 rises $+0.65$\,pp ($0.8051 \to 0.8116$), voicing F1 gains $+0.68$\,pp ($0.8675 \to 0.8743$), $<10$\,c precision climbs $+0.98$\,pp ($72.5\% \to 73.5\%$), and zero-shot MIR-1K singing F1 jumps $+1.10$\,pp ($0.8999 \to 0.9110$, $+2.65$\,pp at $0$\,dB).
+
+Relaxing the pitch backbone from weight-tied \texttt{SymSplitBiGRU} to an unconstrained asymmetric 2-layer $128$-hidden BiGRU (\texttt{A2} $\to$ \texttt{C1}) yields the largest single benchmark gain of the ladder: \ablAsymDelta\,pp (\ablAsymCI). Note that \texttt{A2} already has an unconstrained bidirectional confidence head, yet its \texttt{room} score sits at $0.8480$ compared to $0.8631$ for \texttt{C1} ($+1.51$\,pp), with even larger gains on \texttt{scene+room} ($+1.97$\,pp), \texttt{scene+room+mic} ($+2.29$\,pp), and the reverberant speech corpus \texttt{APLAWD} ($+4.10$\,pp). This confirms that directional temporal modeling inside the pitch network itself, rather than post-hoc confidence smoothing alone, drives HSPE's reverberation advantage. The cost is clear in Figure~\ref{fig:ablation}(b): chirp lag jumps from $0.43$\,ms to $2.73$\,ms, and scales further to $3.64$\,ms in the high-capacity \texttt{V2 Pro (no sym.)} run ($0.8335$ F1, $75.7\%$ $<10$\,c).
+
+Adding $30/60/120$\,ms multi-resolution STFTs, $C=24$, and the clean-audio time-reversal KL loss from scratch (\texttt{HSPE (V2)}, \vtwoOffMB\,MB, \vtwoOffSpeed$\times$\,RT) lifts macro Pitch F1 by \ablMultiDelta\,pp (\ablMultiCI) over \texttt{C1}, raises zero-shot MIR-1K by \vtwoOffMirVsCOne\,pp ($0.9102 \to \vtwoOffMir{}$), and beats SwiftF0 on clean audio (\vtwoOffClean{} vs.\ $0.9486$). At the same time, clean-symmetry regularization breaks the reverberation-versus-alignment trade-off: maximum anechoic chirp lag drops to \vtwoOffLag\,ms across all \vtwoOffBands{} probe bands (\vtwoOffBassLag\,ms on the $33$--$109$\,Hz bass band that SwiftF0, AstraF0, RMVPE, and V1.1 fail to track, \vtwoOffMidLag\,ms mid, and \vtwoOffHighLag\,ms high) at zero inference cost. By contrast, warm-starting the exact same symmetry loss for 15 epochs on a converged asymmetric checkpoint (\texttt{V2 Pro+sym15} in Figure~\ref{fig:ablation}(b)) leaves mid-band lag at $2.57$\,ms ($4.27$\,ms bass), confirming that directional timing habits must be regularized from initialization.
+
+\subsection{Negative Results and Design Trade-Offs}
+\label{sec:negative}
+
+Five contrastive or negative experiments defined the boundaries of the final release. Documenting them prevents wasted architectural complexity and explains why we stopped scaling at \vtwoOffMB\,MB.
+
+First, we tested a 3-stage frequency-pyramid U-Net (\texttt{Pyramid V2}, downsampling frequency $219 \to 110 \to 55 \to 28$ before a BiGRU and restoring via PixelShuffle) to expand harmonic receptive fields while saving compute. Although \texttt{Pyramid V2} achieved our highest Voicing F1 ($0.8809$) and strong MIR-1K transfer ($0.9208$), coarse frequency bottlenecking eroded fine pitch resolution: $<10$\,c accuracy fell to $72.5\%$ (over $2$\,pp below full-resolution V2) and macro Pitch F1 dropped $-0.31$\,pp behind single-STFT \texttt{C1}. Keeping full $219$-bin resolution through all five convolutional blocks proved necessary for sub-10-cent accuracy.
+
+Second, enforcing hard time-reversal symmetry inside the pitch BiGRU (\texttt{SymSplitBiGRU}) solved chirp alignment ($0.42$--$0.43$\,ms) yet cost \ablAsymDelta\,pp overall and over $2$\,pp on compound reverberant noise. Because real rooms break time-reversal symmetry, hard architectural symmetry is the wrong inductive bias for reverberant audio; conditioning symmetry only on clean training items is strictly superior.
+
+Third, we evaluated scaling offline capacity further (\texttt{Dual-Phase 160} in Table~\ref{tab:ablation}: adding a second $120$\,ms phase window, widening the BiGRU to $160$ hidden units, and inserting an extra post-BiGRU octave block, trained with clean-symmetry KL). Although this $1.73$\,M-parameter model improved $<10$\,c precision to $75.2\%$, zero-shot MIR-1K to \dualMir{}, and $109$--$1200$\,Hz lag to \dualMidLag/\dualHighLag\,ms, its macro \texttt{pitch-benchmark} difference over \texttt{HSPE (V2)} was statistically null (\dualDelta\,pp, \dualCI). In exchange, ONNX size expanded $37\%$ ($6.58 \to 9.02$\,MB), single-core CPU speed fell $18\%$ ($62.0\times \to 50.9\times$\,RT), and the $120$\,ms phase window introduced \dualLag\,ms of sweep lag on the $33$--$109$\,Hz bass chirp band. We therefore rejected it for offline deployment and used it strictly as a frozen training-only distillation teacher for \texttt{HSPE-Fast}.
+
+Fourth, raising singing-over-accompaniment \texttt{MUSDB18} mixing probability to $p=0.45$ during early \texttt{V2 Pro} training pushed zero-shot MIR-1K to $0.9244$ ($0.8804$ at $0$\,dB), but degraded solo classical instruments in \texttt{URMP scene} from $0.8906$ (HSPE V1.1) down to $0.8609$ ($-2.97$\,pp). Under heavy vocal-over-music training, the model began mistaking solo strings and winds for background accompaniment to suppress. Moderating accompaniment mixing to $p=0.18$--$0.22$ recovered \texttt{URMP scene} ($0.8728$ in \texttt{HSPE (V2)}) while retaining strong zero-shot MIR-1K transfer.
+
+Fifth, an initial causal V2 model using a $0.64$\,s causal maximum pool for relative RMS contrasts exhibited $9.5\%$ false-positive voicing frames and dropped $-0.52$\,pp on the \texttt{level} panel relative to V1.1 Fast. Inspection showed that pauses exceeding $0.64$\,s evicted the preceding speech peak from the causal window, making quiet background floor look like a local peak. Doubling the causal peak pool to $1.28$\,s (and matching \texttt{stream\_left} to $151$ frames) resolved the pause false positives without sacrificing streaming equivalence.
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Component ablations (a), pre-registered 6-run paired study (b), and causal progression (c).} Paired 3-seed testing proves \texttt{tcn\_bigru} (\texttt{D}) beats \texttt{tcn\_bigru\_sym} (\texttt{S}) by $+0.549$\,pp ($[+0.325,+0.819]$); \texttt{HSPE-Fast} gains $+8.39$\,pp F1 and $2.68\times$ speed over \texttt{RT-v1}.}
-\label{tab:abl}
+\caption{Local 12-tracker comparison on \texttt{pitch-benchmark} v2.1 (10 corpora $\times$ $2^3$ degraded conditions, 90 matched cells, 0 crashes, 20,000 paired bootstrap draws, idle single-core AMD Ryzen 5 5600 CPU speed). Best value in each column among the 12 evaluated trackers is bolded; W--L--U reports statistically significant wins, losses, and undetermined pairs at $95\%$ CI. \texttt{HSPE (V2)} tracks all 3 chirp bands within \vtwoOffLag\,ms (\vtwoOffBassLag/\vtwoOffMidLag/\vtwoOffHighLag\,ms), whereas the other neural baselines lock only on the upper 2 bands. Prior HSPE V1.1 release checkpoints are listed below for reference.}
+\label{tab:main}
 \scriptsize
-\setlength{\tabcolsep}{3.2pt}
+\setlength{\tabcolsep}{3.0pt}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lrrrrrrrrrr@{}}
-\toprule
-\textbf{Variant} & \textbf{Params} & \textbf{Pitch F1 $\uparrow$} & \textbf{Def@0.5 $\uparrow$} & \textbf{Voic.\ F1 $\uparrow$} & \textbf{Clean $\uparrow$} & \textbf{Room $\uparrow$} & \textbf{$<$10c $\uparrow$} & \textbf{Lag (ms) $\downarrow$} & \textbf{1-Core $\times$RT $\uparrow$} & \textbf{Notes / Paired $\Delta$} \\
-\midrule
-\multicolumn{11}{l}{\textit{(a) Exploratory Stepwise Ablations (Initial Split, 35 Epochs; plus 83-Epoch Clean-Teacher Distillation V2 vs.\ V1)}} \\
-\texttt{NoPhase-35} & 19.9\,k & 0.7913 & --- & 0.8356 & 0.9229 & --- & 73.8\% & \textbf{0.13} & 77.3 & Magnitude-only TCN baseline \\
-\rowdiv
-\texttt{TCN-35} & 20.3\,k & 0.8067 & 0.8044 & 0.8458 & 0.9453 & 0.8484 & 74.8\% & 0.39 & 70.4 & \textbf{$+1.53$\,pp} from phase coherence/IFD \\
-\rowdiv
-\texttt{B48-35} / \texttt{BaseData-35} & 20.3\,k & 0.8048 / 0.8060 & --- & 0.843 / 0.849 & 0.944 / 0.947 & --- & \textbf{76.3} / 73.9\% & 0.34 / 0.87 & 54.6 / 69.9 & $B=48$ $-22\%$ speed; singing $+1\%$ $<$10c \\
-\rowdiv
-\texttt{BiGRU-35} & 586.0\,k & 0.8252 & 0.8242 & 0.8629 & 0.9436 & 0.8692 & 75.8\% & 3.43 & 65.9 & \textbf{$+1.85$\,pp} adding FreqSubsampleBiGRU \\
-\rowdiv
-\texttt{V1-83} / \texttt{V2-83} & 586.0\,k & 0.8199 / 0.8174 & 0.811 / 0.804 & 0.861 / 0.865 & 0.942 / 0.943 & 0.865 / 0.859 & 75.6 / 75.5\% & 0.67 / 0.44 & 63.1 / 63.2 & Offline distill $-0.25$\,pp (CI crosses 0) \\
-\midrule
-\multicolumn{11}{l}{\textit{(b) Pre-Registered 6-Run Paired Study on Audited Singer-Disjoint Splits (3 Seeds $\times$ 35 Epochs, Interleaved 1-Core CPU) \& 65ep Flagship}} \\
-\texttt{S} Mean & 586.0\,k & 0.8156 $\pm$ 0.0019 & 0.8137 & 0.8599 & 0.9430 & 0.8552 & 75.2\% & \textbf{0.85} & 63.2 & \texttt{tcn\_bigru\_sym}, range $0.8135$--$0.8172$ \\
-\rowdiv
-\texttt{D} Mean & 586.0\,k & 0.8211 $\pm$ 0.0044 & 0.8202 & 0.8637 & 0.9438 & 0.8674 & 75.1\% & 5.51 & 65.9 & \texttt{tcn\_bigru}, \textbf{$+0.549$\,pp} ($[+0.33,+0.82]$) \\
-\rowdiv
-\rowcolor{hspeblue!6}
-\texttt{D137} $\to$ \textbf{HSPE} & 586.0\,k & 0.8181 $\to$ \textbf{0.8258} & 0.8165 $\to$ \textbf{0.8218} & 0.862 $\to$ \textbf{0.868} & 0.943 $\to$ 0.945 & 0.866 $\to$ \textbf{0.869} & 75.2 $\to$ 75.5\% & 5.51 $\to$ 2.43 & 66.0 $\to$ 65.7 & 35ep $\to$ 65ep SWA; val F1 $0.9255\to\mathbf{0.9331}$ \\
-\midrule
-\multicolumn{11}{l}{\textit{(c) Strictly Causal Real-Time Progression on Audited Singer-Disjoint Splits}} \\
-\texttt{RT-v1} & 27.3\,k & 0.7261 & 0.7257 & 0.7911 & 0.8652 & 0.7707 & 72.5\% & 12.68 & 100.9 & 35ep causal TCN; cold-start \texttt{APLAWD} $0.418$ \\
-\rowdiv
-\rowcolor{hspeblue!6}
-\textbf{HSPE-Fast} & 122.8\,k & \textbf{0.8100} & \textbf{0.8099} & \textbf{0.8569} & \textbf{0.9467} & \textbf{0.8573} & 71.5\% & 10.23 & \textbf{270.6} & 50ep fused causal GRU; \textbf{$+8.39$\,pp}, \textbf{$2.68\times$} speed \\
-\bottomrule
-\end{tabular}%
+\input{generated/table_main.tex}
 }
 \end{table*}
 
-\textbf{Ablations \& causal reverberation mechanism (\Cref{tab:abl}).}
-In 35-epoch ablations (\Cref{tab:abl}a), phase coherence/IFD adds \textbf{$+1.53$\,pp} ($0.791\to 0.807$) and \texttt{FrequencySubsampleBiGRU} adds \textbf{$+1.85$\,pp} ($0.807\to 0.825$). In our pre-registered 6-run paired study (\Cref{tab:abl}b, seeds $42, 137, 2026$ on identical singer-disjoint splits), \texttt{D} (\texttt{tcn\_bigru}) beat \texttt{S} (\texttt{tcn\_bigru\_sym}) on \textbf{all three seeds} ($0.8211$ vs.\ $0.8156$, $\Delta=\mathbf{+0.549}$\,pp, CI $[+0.325,+0.819]$\,pp, $0/10$ LOCO flips, $+4.4\%$ faster). Both tie on \texttt{scene} and \texttt{mic}, while \texttt{D} gains $\approx\mathbf{+1.0}$\,pp on \emph{every} reverberant cell (\texttt{room}/\texttt{r+m} $+1.22$, \texttt{s+r} $+0.95$, \texttt{s+r+m} $+0.85$\,pp) because real RIR decay is causal and time-reversal blurs it. Scaling \texttt{D137} to 65 epochs lifted validation F1 ($0.9255\to 0.9331$) and benchmark F1 ($0.8258$) while halving chirp lag ($5.51\to 2.43$\,ms).
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_pareto_and_conditions.pdf}
+  \caption{(a) Single-core CPU speed ($\times$\,RT, log scale) versus macro Pitch F1@50c across 12 locally evaluated trackers (filled) and published v2.1 references~\citep{nieradzik2026pitchbenchmark} (hollow); faded rings mark HSPE V1.1 checkpoints. (b) Pitch F1 profile across all nine \texttt{pitch-benchmark} acoustic conditions.}
+  \label{fig:pareto}
+\end{figure*}
 
-\begin{table*}[b]
+\subsection{Main Benchmark Comparison (\texorpdfstring{\texttt{pitch-benchmark}}{pitch-benchmark} v2.1)}
+\label{sec:main_results}
+
+Table~\ref{tab:main} and Figure~\ref{fig:pareto} compare HSPE and HSPE-Fast against ten locally run neural and classical trackers on identical evaluation cells and hardware. On the macro 8-panel metric, HSPE reaches \vtwoOffFOne{} Pitch F1 ([\vtwoOffCILo, \vtwoOffCIHi]) with \vtwoOffDom{} paired statistical dominance: \vtwoOffVsAstraDelta\,pp over AstraF0 (\vtwoOffVsAstraCI), \vtwoOffVsSwiftDelta\,pp over SwiftF0 (\vtwoOffVsSwiftCI), \vtwoOffVsRmvpeDelta\,pp over RMVPE (\vtwoOffVsRmvpeCI), and \vtwoOffVsVoneDelta\,pp over HSPE V1.1 (\vtwoOffVsVoneCI). Without benchmark threshold tuning ($\theta=0.50$), HSPE still scores \vtwoOffDef{}, within \vtwoOffDefGap\,pp of its tuned threshold, whereas AstraF0 drops $1.60$\,pp ($0.7846 \to 0.7686$).
+
+Figure~\ref{fig:pareto}(b) clarifies where the gains live. On \texttt{clean}, \texttt{level}, and \texttt{mic}, all top neural models sit tightly between $0.943$ and $0.956$. Fixing HSPE V1's silence gate and absolute dBFS inputs closes the quiet-clip gap completely: on \texttt{OSFGlottis}, HSPE scores \vtwoOffOsfgId{} on unnormalized \texttt{identity} and \vtwoOffOsfgLv{} on \texttt{level}, lifting overall clean F1 from $0.9421$ (V1.1) to \vtwoOffClean{} (edging past SwiftF0's $0.9486$). Once room reverberation or background noise enters, the curves fan out sharply. HSPE leads AstraF0, SwiftF0, and RMVPE by \vtwoOffRoomVsMin{} to \vtwoOffRoomVsMax\,pp on \texttt{room} (\vtwoOffRoom{}) and \vtwoOffSRMVsMin{} to \vtwoOffSRMVsMax\,pp on \texttt{scene+room+mic} (\vtwoOffSRM{}), while maintaining \vtwoOffTenC{} accuracy within $10$\,cents and \vtwoOffOctUp/\vtwoOffOctDn{} octave error rates at \vtwoOffSpeed$\times$\,RT.
+
+HSPE-Fast ranks second among all 12 trackers at \vtwoFastFOne{} Pitch F1 (\vtwoFastDom{} dominance, \vtwoFastClean{} clean, \vtwoFastRoom{} room) while running at \vtwoFastSpeed$\times$\,RT in a \vtwoFastMB\,MB binary with $40$\,ms causal lookahead. Over V1.1 Fast, the V2 causal model achieves a statistically significant \vtwoFastVsVoneDelta\,pp macro improvement (\vtwoFastVsVoneCI) while increasing CPU speed ($268.0\times \to \vtwoFastSpeed\times$\,RT) and shrinking ONNX footprint ($0.97 \to \vtwoFastMB$\,MB). Against external baselines, HSPE-Fast outperforms non-causal AstraF0 by \vtwoFastVsAstraDelta\,pp (\vtwoFastVsAstraCI) at $74\times$ lower lookahead ($40$\,ms vs.\ $2.96$\,s), SwiftF0 by \vtwoFastVsSwiftDelta\,pp (\vtwoFastVsSwiftCI) at \vtwoFastVsSwiftSpd$\times$ higher CPU speed (while surpassing SwiftF0 on clean audio, \vtwoFastClean{} vs.\ $0.9486$), and RMVPE by \vtwoFastVsRmvpeDelta\,pp (\vtwoFastVsRmvpeCI) at \vtwoFastVsRmvpeSpd$\times$ higher speed. Per-corpus scores across all 10 datasets appear in Appendix~\ref{app:corpora}.
+
+\begin{table*}[t]
 \centering
-\caption{\textbf{Independent singing confirmation on MIR-1K} (1,000 clips, 19 singers, 4 SNRs, frozen $\theta=0.50$, 5,000 draws). Bold = best strictly zero-shot tracker per column ($\theta=0.40$: HSPE $0.9125$; 35ep \texttt{D137} $0.9064$); $^\dagger$MIR-1K-trained (\texttt{mir-1k\_g7} for PESTO); $^\ddagger$5\,kh + RMVPE ens.}
+\caption{Independent evaluation on all $1{,}000$ \texttt{MIR-1K} singing clips ($19$ unseen singers, four accompaniment SNRs, frozen default $\theta=0.50$, 5,000 bootstrap draws). Bold marks the highest strictly zero-shot score per column; in-domain MIR-1K and $5{,}000$\,h ensemble trackers are separated below.}
 \label{tab:mir1k}
 \scriptsize
-\setlength{\tabcolsep}{3.3pt}
+\setlength{\tabcolsep}{3.5pt}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lrrrrrrrrrr@{}}
-\toprule
-\textbf{Tracker} & \textbf{Exposure} & \textbf{Clean $\uparrow$} & \textbf{+10\,dB $\uparrow$} & \textbf{+5\,dB $\uparrow$} & \textbf{0\,dB $\uparrow$} & \textbf{Macro F1 $\uparrow$ [95\% CI]} & \textbf{Voic.\ F1 $\uparrow$} & \textbf{RPA@50c $\uparrow$} & \textbf{RPA@10c $\uparrow$} & \textbf{Oct \% $\downarrow$} \\
-\midrule
-\rowcolor{hspeblue!6}
-\textbf{HSPE} & Zero-shot (60\,h) & 0.9517 & \textbf{0.9328} & \textbf{0.9102} & \textbf{0.8614} & \textbf{0.9140} [0.9109, 0.9170] & \textbf{0.9440} & \textbf{0.9383} & \textbf{0.5590} & \textbf{0.23\%} \\
-\rowdiv
-\rowcolor{hspeblue!6}
-\textbf{HSPE-Fast} & Zero-shot (60\,h) & 0.9344 & 0.9074 & 0.8713 & 0.7915 & 0.8761 [0.8715, 0.8804] & 0.9167 & 0.9162 & 0.5170 & 0.38\% \\
-\rowdiv
-SwiftF0~\citep{nieradzik2025swiftf0} & Zero-shot & 0.9366 & 0.8736 & 0.8184 & 0.7116 & 0.8350 [0.8303, 0.8397] & 0.9005 & 0.8820 & 0.4853 & 1.11\% \\
-\rowdiv
-FCPE~\citep{luo2025fcpe} & Zero-shot & \textbf{0.9780} & 0.8818 & 0.7899 & 0.6029 & 0.8132 [0.8081, 0.8181] & 0.8640 & 0.8756 & 0.5187 & 1.76\% \\
-\rowdiv
-Harvest~\citep{morise2017harvest} & Zero-shot (DSP) & 0.8167 & 0.6952 & 0.5438 & 0.3232 & 0.5947 [0.5879, 0.6018] & 0.8243 & 0.6602 & 0.3659 & 3.04\% \\
-\rowdiv
-Praat~\citep{boersma1993praat} & Zero-shot (DSP) & 0.9575 & 0.5683 & 0.3456 & 0.1858 & 0.5143 [0.5068, 0.5216] & 0.8703 & 0.5471 & 0.3437 & 13.76\% \\
-\midrule
-RMVPE$^\dagger$~\citep{wei2023rmvpe} & In-domain (MIR-1K) & 0.9646 & 0.9669 & 0.9546 & 0.9158 & 0.9505 [0.9486, 0.9523] & 0.9616 & 0.9684 & 0.6081 & 0.11\% \\
-\rowdiv
-AstraF0$^\ddagger$~\citep{kdaip2026astraf0} & 5\,kh + RMVPE ens. & 0.9754 & 0.9682 & 0.9514 & 0.8997 & 0.9487 [0.9466, 0.9507] & 0.9602 & 0.9677 & 0.6272 & 0.13\% \\
-\rowdiv
-PESTO$^\dagger$~\citep{riou2023pesto} & In-domain (MIR-1K) & 0.9579 & 0.8428 & 0.7765 & 0.6613 & 0.8096 [0.8057, 0.8136] & 0.8826 & 0.9076 & 0.3967 & 1.98\% \\
-\bottomrule
-\end{tabular}%
+\input{generated/table_mir1k.tex}
 }
 \end{table*}
 
-\textbf{Independent MIR-1K singing confirmation (\Cref{tab:mir1k}).}
-Across all 1,000 MIR-1K clips (19 unseen singers, frozen $\theta=0.50$), zero-shot \textbf{HSPE} beats zero-shot SwiftF0 by \textbf{$+7.90$\,pp} ($0.9140$ vs.\ $0.8350$; \textbf{$+14.98$\,pp at $0$\,dB}), FCPE by \textbf{$+10.08$\,pp} ($+25.85$\,pp at $0$\,dB), and MIR-1K-trained PESTO by $+10.44$\,pp. Causal \textbf{HSPE-Fast} ($0.8761$, $0.7915$ at $0$\,dB) beats SwiftF0 ($+4.11$\,pp; $+8.00$\,pp at $0$\,dB) and FCPE ($+6.29$\,pp), whereas \mbox{in-domain} RMVPE ($0.9505$) and 5,000\,h AstraF0 ($0.9487$) retain a $\sim 3.5$\,pp karaoke edge over HSPE's $60$\,h budget.
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_mir1k_and_roughness.pdf}
+  \caption{(a) Zero-shot \texttt{MIR-1K} singing transfer across clean and karaoke accompaniment mixtures ($1{,}000$ clips, $\theta=0.50$), separating zero-shot trackers from in-domain RMVPE and $5{,}000$\,h AstraF0. (b) Simulated high-$F_0$ period-3 and $-18$\,dB period-2 subharmonic drop rates versus held-out natural \texttt{VocalSet vocal\_fry} deficit ($1 - \mathrm{F1}$).}
+  \label{fig:mir1k}
+\end{figure*}
 
-\section{Discussion, Limitations, and Conclusion}
+\subsection{Zero-Shot Singing Transfer on MIR-1K}
+\label{sec:mir1k}
+
+Table~\ref{tab:mir1k} and Figure~\ref{fig:mir1k}(a) test out-of-domain generalization on all $1{,}000$ \texttt{MIR-1K} clips at frozen $\theta=0.50$. Among strictly zero-shot trackers, HSPE raises macro Pitch F1 from $0.9144$ (V1.1) to \vtwoOffMir{} (\vtwoOffMirZero{} at $0$\,dB accompaniment), widening the lead over SwiftF0 ($0.8350$) to \vtwoOffMirVsSwift\,pp overall (\vtwoOffMirZeroVsSwift\,pp at $0$\,dB) and over FCPE ($0.8132$) to \vtwoOffMirVsFcpe\,pp (\vtwoOffMirZeroVsFcpe\,pp at $0$\,dB). Causal HSPE-Fast improves over V1.1 Fast by \vtwoFastMirVsVone\,pp overall ($0.8775 \to \vtwoFastMir{}$) and \vtwoFastMirZeroVsVone\,pp at $0$\,dB ($0.7961 \to \vtwoFastMirZero{}$).
+
+We separate RMVPE ($0.9505$) and AstraF0 ($0.9487$) in Table~\ref{tab:mir1k} because RMVPE trains directly on MIR-1K singing mixtures and AstraF0 distills an RMVPE-inclusive ensemble over $5{,}000$\,h of audio. Closing the remaining \vtwoOffMirGapLow{}--\vtwoOffMirGapHigh\,pp karaoke gap from HSPE's $60$\,h training budget likely requires broader vocal-music training data rather than further architectural tweaks.
+
+\subsection{Subharmonic Roughness, Natural Singing, and Streaming Parity}
+\label{sec:rough_stream}
+
+Table~\ref{tab:roughness} and Figure~\ref{fig:mir1k}(b) report both our 50-clip simulated roughness stress test and held-out natural singing validation subsets (\texttt{VocalSet vocal\_fry} and \texttt{lip\_trill}, \texttt{GTSinger Pharyngeal}). Without roughness augmentation, HSPE V1.0 drops to $f_0/3$ on $72.09\%$ of high-pitch ($\ge 320$\,Hz) frames and to $f_0/2$ on $68.73\%$ of frames under $-18$\,dB period-2 modulation. HSPE V1.1's ungated fine-tune eliminated those simulated drops ($0.00\%$ and $0.21\%$), at the expense of $-0.85$\,pp on natural \texttt{vocal\_fry} ($0.9794 \to 0.9709$) and $-1.35$\,pp for Fast ($0.9760 \to 0.9625$).
+
+Gating roughness augmentation above $270$--$280$\,Hz in HSPE keeps high-$F_0$ period-3 drops near zero (\vtwoOffStressPThree{} offline, \vtwoFastStressPThree{} fast) and recovers \vtwoFastFryDelta\,pp on natural \texttt{vocal\_fry} for HSPE-Fast (\vtwoFastVocalFry{} vs.\ $0.9625$ in V1.1), while holding \texttt{Pharyngeal} singing at \vtwoOffPhar{}. Two trade-offs remain visible in Table~\ref{tab:roughness}. First, offline HSPE V2 still trails V1.1 slightly on the 21-clip \texttt{vocal\_fry} (\vtwoOffVocalFry{} vs.\ \voneOneVocalFry{}) and \texttt{lip\_trill} ($0.9565$ vs.\ $0.9642$) subsets, and gating lets moderate low-register period-2 drops rise relative to ungated V1.1 ($17.11\%$ offline, $16.99\%$ fast vs.\ $0.21\%/2.66\%$). Second, we lack public ground-truth clips of the original belted vocal recording that motivated V1.1, so these roughness numbers measure controlled modulation and held-out \texttt{VocalSet}/\texttt{GTSinger} techniques rather than a dedicated rough-belting test set.
+
+Finally, we audit stateful streaming equivalence for HSPE-Fast across 50 \texttt{MIR-1K} vocals (\vtwoFastStreamFrames{} frames) fed in irregular live chunks against single-shot batch inference. Carrying the exported GRU history tensor yields \vtwoFastStreamVoicDiff{} voicing disagreements, \vtwoFastStreamPitchDiff{} pitch differences exceeding $50$\,cents, and a maximum confidence discrepancy of \vtwoFastStreamConfGap{}, with $95\%$ of $10$\,ms live packets completing within \vtwoFastStreamPNineFive\,ms on a single CPU core (zero packets exceeding $10$\,ms).
+
+\begin{table*}[t]
+\centering
+\caption{Simulated subharmonic roughness stress test (50 \texttt{MIR-1K} vocals; $4{,}743$ high-$F_0$ frames at $f_0 \ge 320$\,Hz) paired with held-out natural singing validation F1 (\texttt{VocalSet vocal\_fry} and \texttt{lip\_trill}, \texttt{GTSinger Pharyngeal}).}
+\label{tab:roughness}
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\textwidth}{!}{%
+\input{generated/table_roughness.tex}
+}
+\end{table*}
+
+\section{Limitations and Conclusion}
 \label{sec:conc}
 
-\textbf{Limitations \& honest caveats.}
-(1)~\emph{Timing:} \texttt{HSPE} trades $+2.43$\,ms chirp lag for $+1.0$\,pp reverb gain (\texttt{tcn\_bigru\_sym}: $0.85$\,ms). Causal \texttt{HSPE-Fast} exhibits $+10.23$\,ms anechoic chirp overshoot (standard probe spans $109$--$1200$\,Hz) from causal reverb/min-phase extrapolation, yet aligns within $+3.87$\,ms of Praat on real singing (MIR-1K; $+1.06$\,ms past \texttt{HSPE}, $15.86$\,c vs.\ SwiftF0 $16.43$\,c RMSE); we avoid synthetic chirp-probe training.
-(2)~\emph{Degradation taxonomy \& accompaniment:} Training on \texttt{pitch-benchmark}'s official pools (apples-to-apples with SwiftF0) aids \texttt{pitch-benchmark} vs.\ trackers trained elsewhere; scaling vocal-music training beyond $60$\,h is key to closing the $3.5$\,pp MIR-1K karaoke gap to RMVPE/AstraF0.
-(3)~\emph{Splits \& scope:} Singing and \texttt{SynthSing} are singer-/donor-disjoint while speech corpora remain recording-disjoint; HSPE is monophonic~\citep{bittner2022basicpitch} with octave-up risk $<60$\,Hz under $\ge 20$\,dB odd-harmonic loss.
+Four boundaries define where HSPE works well and where it still falls short. First, causal HSPE-Fast exhibits \vtwoFastLag\,ms of anechoic chirp overshoot on the standard synthetic sweep because causal filtering cannot anticipate accelerating glides; we deliberately avoid training on synthetic chirps to game that probe, and note that on real singing vocals (MIR-1K) causal alignment sits within $1.1$\,ms of the offline model. Second, training on \texttt{pitch-benchmark}'s official degradation pools ensures fairness against SwiftF0 but favors in-taxonomy transfer over trackers trained on other noise sets, and our $60$\,h corpus budget still leaves a \vtwoOffMirGapLow{}--\vtwoOffMirGapHigh\,pp karaoke gap behind in-domain RMVPE and $5{,}000$\,h AstraF0 on MIR-1K. Third, while singing and synthetic partitions are strictly singer- and donor-disjoint, the three public EGG speech corpora remain recording-disjoint, and the tracker is monophonic~\citep{bittner2022basicpitch}. Fourth, subharmonic vocal roughness was validated via controlled phase-locked modulation and held-out VocalSet/GTSinger techniques rather than a labeled rough-belting benchmark.
 
-\textbf{Conclusion.}
-\textbf{HSPE} combines hop-aligned STFTs, zero-\texttt{atan2} phase coherence/IFD, exact harmonic--valley slicing, AVX2 \texttt{NCHWc}-ReLU TCN + GRU context, and Platt confidence in standalone 100\,Hz ONNX graphs. On \texttt{pitch-benchmark} v2.1, \textbf{HSPE} ($4.49$\,MB) reaches \textbf{0.8258} (\textbf{11--0--0}, $75.5\%$ $<10$\,c, $65.7\times$\,RT) and causal \textbf{HSPE-Fast} ($0.97$\,MB, $40$\,ms) ranks \textbf{\#2} at \textbf{0.8100} (\textbf{10--1--0}, \textbf{270.6$\times$\,RT}, $1.78\times$ faster than SwiftF0), available via PyPI (\texttt{hspe}) and \href{https://huggingface.co/IAHispano/HSPE}{\texttt{IAHispano/HSPE}}; Appendix~\ref{app:v11} details the \texttt{v1.1.0} subharmonic-robustness and stateful-streaming release.
+We began with two concrete questions: which pieces of a harmonic--spectral pitch network actually earn their compute cost, and whether reverberation tolerance forces a permanent penalty in anechoic timing alignment. Controlled ablations from a stripped single-STFT baseline answer both. Integer-bin harmonic--valley slicing makes the network simultaneously more accurate and faster, while rotated phase coherence buys singing and micro-pitch accuracy for $160$ parameters. Temporal FiLM, bilinear resizing, and hand-crafted spectral voicing heuristics can be removed completely to achieve gain-invariant behavior above the numerical floor, and clean-only time-reversal KL regularization decouples asymmetric reverberation modeling from anechoic chirp lag at zero inference cost. Together, HSPE (\vtwoOffFOne{} Pitch F1, \vtwoOffLag\,ms all-band lag, \vtwoOffSpeed$\times$\,RT) and stateful causal HSPE-Fast (\vtwoFastFOne{} Pitch F1, \vtwoFastMB\,MB, $40$\,ms lookahead, \vtwoFastSpeed$\times$\,RT) provide simpler, faster, and better-characterized open-source pitch estimators for offline and live audio pipelines.
 
-\newpage
 {\footnotesize
-\setlength{\bibsep}{0.9pt plus 0.2pt}
-\interlinepenalty=10000
+\setlength{\bibsep}{2.5pt plus 0.5pt}
 \bibliographystyle{unsrtnat}
 \bibliography{references}
 }
 
+\clearpage
+\onecolumn
 \appendix
-\section{v1.1.0 Release Addendum}
-\label{app:v11}
-{\footnotesize
-\noindent\textbf{Subharmonic vocal-roughness robustness.}
-Under faint period-2 ($f_0/2$) or period-3 ($f_0/3$) vocal roughness ($-16$ to $-22$\,dB sidebands), log-compressed harmonic-valley models can snap to $f_0/2$ or $f_0/3$. Release \texttt{v1.1.0} fine-tunes both checkpoints for 12 epochs with phase-locked period-2/3 modulation ($p=0.22$, equal split; \texttt{HSPE-Fast} distilled from the updated offline teacher, weight $0.35$), preserving the architecture, $10$\,ms hop, and $40$\,ms lookahead. On 50 MIR-1K vocals with simulated roughness, high-$F_0$ ($\ge 320$\,Hz, $4{,}743$ frames) $f_0/3$ drops fall from $72.09\%\to\mathbf{0.00\%}$ (\texttt{HSPE}) and $48.01\%\to\mathbf{1.41\%}$ (\texttt{HSPE-Fast}), and $-18$\,dB period-2 drops fall from $68.73\%\to\mathbf{0.21\%}$ and $66.24\%\to\mathbf{2.66\%}$. On \texttt{pitch-benchmark} v2.1 (90 cells, 20,000 paired draws), overall F1 is statistically unchanged: \texttt{HSPE} $0.8247$ ($\Delta=-0.11$\,pp, CI $[-0.42,+0.18]$; lag $2.43\to\mathbf{2.00}$\,ms; $65.4\times$\,RT) and \texttt{HSPE-Fast} $\mathbf{0.8116}$ ($\Delta=+0.16$\,pp, CI $[-0.05,+0.34]$; lag $10.23\to\mathbf{9.31}$\,ms; $268.0\times$\,RT). On all 1,000 MIR-1K clips ($\theta=0.50$), F1 is $0.9144$ ($+0.03$\,pp) and $\mathbf{0.8775}$ ($+0.13$\,pp, CI $[+0.04,+0.23]$). On held-out natural singing validation clips, GTSinger \texttt{Pharyngeal} ($33$ clips: $0.996\to 0.996$ / $0.994\to 0.995$) and VocalSet \texttt{lip\_trill} ($21$: $0.962\to 0.964$ / $0.962\to 0.960$) hold steady, while VocalSet \texttt{vocal\_fry} ($21$) trades $-0.85$/$-1.35$\,pp ($0.979\to 0.971$ / $0.976\to 0.962$).
+\section{Per-Corpus Breakdown and Training Hyperparameters}
+\label{app:corpora}
 
-\vspace{2.5pt}
-\noindent\textbf{Stateful causal streaming (\texttt{HSPE-Fast}).}
-To avoid GRU resets on buffer trims, \texttt{v1.1.0} exports \texttt{hspe\_fast.onnx} ($0.97$\,MB, $0.0021$\,c diff) with an overridable \texttt{history} initializer ($[1,\text{committed},64]$, empty batch default) and \texttt{states} output ($[1,T,64]$), retaining $63$ committed frames while discarding lookahead states and preserving \texttt{soxr} state until \texttt{flush()}. On 10\,ms live chunks (10 MIR-1K vocals, $3{,}907$ frames, 1 Ryzen 5 5600 core), voicing mismatches vs.\ batch drop $22\to\mathbf{0}$ and CPU time drops $4.49\to\mathbf{2.63}$\,ms median ($2.68$\,ms p95, $0$ chunks $>10$\,ms). Across 50 MIR-1K vocals ($39{,}312$ frames, irregular chunks), streaming gives $\mathbf{0}$ voicing disagreements, $\mathbf{0}$ $>50$\,c pitch diffs, max confidence gap $1.25\times 10^{-6}$, bit-identical batch benchmark score ($\Delta=0.0$), and $264.9\times$\,RT batch speed. Versioned weights live under \texttt{v1.1.0/} on Hugging Face, preserving root \texttt{v1.0.0} weights.
+Table~\ref{tab:corpora} reports per-corpus Pitch F1@50c across all 10 \texttt{pitch-benchmark} v2.1 datasets for all 12 locally evaluated trackers together with the prior HSPE V1.1 release checkpoints. Table~\ref{tab:hparams} summarizes the exact architecture, optimization, augmentation, and ONNX export verification details needed to reproduce both HSPE V2 checkpoints from the public repository.
+
+\begin{table}[h]
+\centering
+\caption{Per-corpus Pitch F1@50c averaged over all 8 scored degradation conditions in \texttt{pitch-benchmark} v2.1. Bold marks the highest score among the 12 locally evaluated trackers per corpus.}
+\label{tab:corpora}
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\resizebox{\textwidth}{!}{%
+\input{generated/table_corpora.tex}
 }
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Architecture, training, and ONNX export verification summary for HSPE (V2 Offline) and HSPE-Fast (V2 Causal). Both models train in BF16 mixed precision with AdamW~\citep{loshchilov2019adamw} ($12{,}000$ chunks/epoch, batch size $16$, $5$-epoch linear warmup, final-$35\%$ cosine decay, final-$20\%$ SWA~\citep{izmailov2018swa}, $100$-batch BN recalibration, and held-out BFGS Platt calibration~\citep{platt1999probabilistic}).}
+\label{tab:hparams}
+\footnotesize
+\setlength{\tabcolsep}{6.0pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Setting & HSPE (V2 Offline) & HSPE-Fast (V2 Causal) \\
+\midrule
+STFT windows / phase windows & $30, 60, 120$\,ms / $60$\,ms & $60$\,ms / $60$\,ms (causal) \\
+Log-frequency grid / pitch bins & $B=36$ ($N_{\log}=286 \to N_p=219$) & $B=24$ ($N_{\log}=191 \to N_p=146$) \\
+Harmonic ratios (mag / phase) & 11 ($0.5\dots 8$) / 5 ($0.5, 1, 2, 3, 4$) & 9 ($0.5\dots 6$) / 4 ($0.5, 1, 2, 3$) \\
+Convolutional trunk & 5 blocks ($C=24$, no FiLM, TimeSym) & 4 causal blocks ($C=16$, $+10$\,ms tap) \\
+Recurrent bottleneck & 2L-128 BiGRU + $4\times$ PixelShuffle & 1L-64 stateful GRU + $4\times$ PixelShuffle \\
+Post-GRU blocks & Local ($d_f=1$) & Local causal ($d_f=1$) \\
+Confidence head & Minimal 1L-48 BiGRU (3 rel.\ RMS) & Minimal 3-layer 1D TCN ($1.28$\,s peak-RMS) \\
+Parameters / ONNX size & \vtwoOffParamsK{} / \vtwoOffMB\,MB & \vtwoFastParamsK{} / \vtwoFastMB\,MB \\
+Algorithmic lookahead & Offline (full utterance) & $40$\,ms ($30$\,ms STFT $+ 10$\,ms tap) \\
+Epochs / chunk length & $65$ epochs / $1.8$\,s & $100$ epochs / $1.6$\,s \\
+Learning rate / weight decay & $1.5 \times 10^{-3}$ / $1.5 \times 10^{-4}$ & $1.8 \times 10^{-3}$ / $1.0 \times 10^{-4}$ \\
+Special training terms & $\lambda_{\mathrm{sym}}=0.50$, $p_{\mathrm{rev}}=0.50$ (clean) & Teacher distill $0.35$, cold-start $0.25$ \\
+Subharmonic roughness aug. & $p=0.12$, $65\%$ $k=3$, $f_0 \ge 270/280$\,Hz & $p=0.12$, $65\%$ $k=3$, $f_0 \ge 275/280$\,Hz \\
+Singing MUSDB18 / gain swell & $p=0.18$ / $p=0.20$ & $p=0.22$ / $p=0.20$ \\
+PyTorch--ONNX max error & \vtwoOffOnnxErr\,c pitch, $0.00000$ conf & \vtwoFastOnnxErr\,c pitch, $0.00000$ conf \\
+$-40$\,dB gain invariance drift & $<0.011$\,c pitch, $<0.0001$ conf & $<0.015$\,c pitch, $<0.0009$ conf \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \end{document}
