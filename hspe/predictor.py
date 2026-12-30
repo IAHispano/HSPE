@@ -68,7 +68,7 @@ def resolve_model_path(
 # drift on multi-minute audio. Bounded-horizon v2.1+ exports run full 30 s
 # single-pass windows at native speed with exact stateful streaming.
 OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
-LOCAL_OFFLINE_PAD_FRAMES = 100
+LOCAL_OFFLINE_PAD_FRAMES = 400
 OFFLINE_WINDOW_FRAMES = 250
 FAST_WINDOW_FRAMES = 200
 BOUNDED_WINDOW_FRAMES = 3000
@@ -359,7 +359,7 @@ class HSPEStream:
             self.fmin, self.fmax = predictor.model_fmin, predictor.model_fmax
         self.hop = predictor.hop
         self.sr = predictor.sample_rate
-        offline_pad = LOCAL_OFFLINE_PAD_FRAMES if predictor.local_offline_rms else OFFLINE_LEFT_FRAMES
+        offline_pad = 100 if predictor.local_offline_rms else OFFLINE_LEFT_FRAMES
         self.left_frames = predictor.stream_left if predictor.causal else offline_pad
         self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else offline_pad
 

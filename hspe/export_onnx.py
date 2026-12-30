@@ -601,8 +601,8 @@ class ExportHSPEONNX(nn.Module):
                 rel_max = rms - F.max_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
                 rel_local = rms - F.avg_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
             elif self.cfg.local_offline_rms:
-                rel_mean = rms - F.avg_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)
-                rel_max = rms - F.max_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)
+                rel_mean = rms - F.avg_pool1d(F.pad(rms, (200, 200), mode="replicate"), 401, stride=1)
+                rel_max = rms - F.max_pool1d(F.pad(rms, (400, 400), mode="replicate"), 801, stride=1)
                 rel_local = rms - F.avg_pool1d(F.pad(rms, (50, 50), mode="replicate"), 101, stride=1)
             else:
                 rel_mean = rms - rms.mean(dim=-1, keepdim=True)

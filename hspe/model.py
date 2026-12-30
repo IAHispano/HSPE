@@ -974,8 +974,8 @@ class HSPENet(nn.Module):
                 rel_max = (rms - F.max_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)).to(ch_max.dtype)
                 rel_local = (rms - F.avg_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)).to(ch_max.dtype)
             elif self.cfg.local_offline_rms:
-                rel_mean = (rms - F.avg_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
-                rel_max = (rms - F.max_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
+                rel_mean = (rms - F.avg_pool1d(F.pad(rms, (200, 200), mode="replicate"), 401, stride=1)).to(ch_max.dtype)
+                rel_max = (rms - F.max_pool1d(F.pad(rms, (400, 400), mode="replicate"), 801, stride=1)).to(ch_max.dtype)
                 rel_local = (rms - F.avg_pool1d(F.pad(rms, (50, 50), mode="replicate"), 101, stride=1)).to(ch_max.dtype)
             else:
                 rel_mean = (rms - rms.mean(dim=-1, keepdim=True)).to(ch_max.dtype)
@@ -1124,8 +1124,8 @@ class HSPENet(nn.Module):
                         conf_left += layer.span
             left = max(left, rms_left + conf_left)
         elif not self.cfg.causal and self.cfg.local_offline_rms:
-            left = max(left, 100)
-            right = max(right, 100)
+            left = max(left, 400)
+            right = max(right, 400)
         return left, right
 
 
