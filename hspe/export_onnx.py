@@ -835,6 +835,15 @@ def export_model_to_onnx(
         # Batch callers may omit history. ORT exposes this as an overridable initializer.
         empty = np.empty((1, 0, model.cfg.bigru_hidden), dtype=np.float32)
         om.graph.initializer.append(onnx.numpy_helper.from_array(empty, "history"))
+    gru_clip = float(getattr(model.cfg, "gru_clip", 0.0))
+    if gru_clip > 0.0:
+        for n in om.graph.node:
+            if n.op_type == "GRU":
+                for a in list(n.attribute):
+                    if a.name == "clip":
+                        n.attribute.remove(a)
+                n.attribute.append(onnx.helper.make_attribute("clip", gru_clip))
+    if stateful or gru_clip > 0.0:
         onnx.checker.check_model(om)
     n_pads_fused = fuse_causal_pads_into_convs(om)
     meta = {
@@ -847,6 +856,7 @@ def export_model_to_onnx(
         "symmetric_bigru": str(model.cfg.symmetric_bigru),
         "local_offline_rms": str(bool(getattr(model.cfg, "local_offline_rms", False))),
         "bounded_horizon": str(bool(getattr(model.cfg, "bounded_horizon", False))),
+        "gru_clip": str(gru_clip),
         "bpo": str(model.cfg.bpo),
         "pads_fused": str(n_pads_fused),
     }
@@ -881,7 +891,7 @@ def export_model_to_onnx(
                 + 0.25 * np.sin(2 * np.pi * 660.0 * t)
                 + 0.05 * rng.standard_normal(length)
             ).astype(np.float32)
-            with torch.inference_mode():
+            with torch.no_grad():
                 z, c_log, _ = model(torch.from_numpy(sig)[None])
                 p_ref, in_b = decode_pitch_hz(
                     z,

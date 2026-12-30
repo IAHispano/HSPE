@@ -236,15 +236,14 @@ class ReleaseInterfaceTests(unittest.TestCase):
             np.concatenate([p.confidence for p in parts]), b5.confidence, atol=1e-4
         )
 
-        # Verify GRU gate penalty + TBPTT h0 carry + bidir swap gradients
+        # Verify GRU clipped forward + TBPTT h0 carry + bidir swap gradients
         off_net.train()
         x = torch.randn(2, 16000) * 0.1
-        p1, c1, v1, aux1 = off_net(x, return_aux=True, collect_z=True)
-        self.assertEqual(len(aux1["az_list"]), 6)  # 2L BiGRU (4) + 1L conf BiGRU (2)
+        p1, c1, v1, aux1 = off_net(x, return_aux=True, collect_z=False)
         hb = aux1["hn_bigru"].detach()
         hc = aux1["hn_conf"].detach()
-        p2, c2, v2, aux2 = off_net(x, h0_bigru=hb, h0_conf=hc, return_aux=True, collect_z=True)
-        loss = p2.pow(2).mean() + sum(torch.relu(az - 2.9).pow(2).mean() for az in aux2["az_list"])
+        p2, c2, v2, aux2 = off_net(x, h0_bigru=hb, h0_conf=hc, return_aux=True, collect_z=False)
+        loss = p2.pow(2).mean() + c2.pow(2).mean()
         loss.backward()
         self.assertIsNotNone(off_net.bigru.gru.bias_ih_l0.grad)
         self.assertIsNotNone(off_net.conf_gru.bias_ih_l0.grad)

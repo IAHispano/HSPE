@@ -312,11 +312,12 @@ def make_preset_config(preset: str) -> HSPEConfig:
             conf_gru_hidden=48,
             local_offline_rms=True,
             bounded_horizon=True,
+            gru_clip=4.0,
             minimal_conf=True,
         )
     if preset == "v2_1_fast":
         # Drift-proof HSPE-Fast v2.1 (~277x RT, 0.96 MB, 40 ms lookahead, exact stateful streaming):
-        # Identical backbone to hspe_v2_fast trained with bounded GRU horizon + TBPTT carry.
+        # Identical backbone to hspe_v2_fast with native ONNX GRU gate clip=4.0 (z<=0.982) + TBPTT carry.
         return HSPEConfig(
             arch="clean_v2",
             windows=(960,),
@@ -342,6 +343,7 @@ def make_preset_config(preset: str) -> HSPEConfig:
             gru_conf_dim=16,
             conf_gru_hidden=0,
             bounded_horizon=True,
+            gru_clip=4.0,
             minimal_conf=True,
         )
     if preset == "v2_a3_multires":
@@ -906,7 +908,7 @@ def _score_clips_inner(
             batch = collate_fn([sample])
             batch = {k: v.to(device) for k, v in batch.items()}
             x = augment.render(batch, 0, hop_size=cfg.hop_size)
-            with torch.inference_mode():
+            with torch.no_grad():
                 plogits, clogit, _vlogit = net(x)
                 z = clogit[0].cpu()
                 f0, _ = decode_pitch_hz(plogits[0], log_centers, decode_window=cfg.decode_window)

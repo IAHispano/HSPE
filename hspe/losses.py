@@ -202,8 +202,14 @@ def load_source(path: Path, splits: dict, cfg: HSPEConfig, *, teacher: bool):
         for key in ("sample_rate", "hop_size", "fmin", "fmax_pitch"):
             if getattr(source_cfg, key) != getattr(cfg, key):
                 raise ValueError(f"{path}: incompatible teacher {key}")
-    elif source_cfg != cfg or "calibration" in source:
-        raise ValueError(f"{path}: initialize from raw weights of the same preset")
+    else:
+        src_d = source_cfg.to_dict()
+        tgt_d = cfg.to_dict()
+        for opt_k in ("gru_clip", "bounded_horizon", "local_offline_rms"):
+            src_d.pop(opt_k, None)
+            tgt_d.pop(opt_k, None)
+        if src_d != tgt_d or "calibration" in source:
+            raise ValueError(f"{path}: initialize from raw weights of the same preset")
     with torch.random.fork_rng(devices=[]):
         net = HSPENet(source_cfg)
     net.load_state_dict(source["state_dict"])

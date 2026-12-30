@@ -293,13 +293,105 @@ class FrequencySubsampleBiGRU(nn.Module):
         return F.relu(x + self.bn(up))
 
 
+@torch.jit.script
+def _clipped_gru_dir(
+    x: torch.Tensor,
+    h0: torch.Tensor,
+    w_ih: torch.Tensor,
+    w_hh: torch.Tensor,
+    b_ih: torch.Tensor,
+    b_hh: torch.Tensor,
+    clip: float,
+    reverse: bool,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Exact PyTorch equivalent of ONNX GRU with linear_before_reset=1 and clip=clip."""
+    H = h0.shape[1]
+    T = x.shape[1]
+    gx = F.linear(x, w_ih, b_ih)
+    if reverse:
+        gx = gx.flip(1)
+    h = h0
+    outs = torch.jit.annotate(List[torch.Tensor], [])
+    w_hh_t = w_hh.t()
+    for t in range(T):
+        gxt = gx[:, t, :]
+        gh = torch.addmm(b_hh, h, w_hh_t)
+        rz = torch.clamp(gxt[:, : 2 * H] + gh[:, : 2 * H], -clip, clip)
+        r = torch.sigmoid(rz[:, :H])
+        z = torch.sigmoid(rz[:, H : 2 * H])
+        n = torch.tanh(torch.clamp(gxt[:, 2 * H :] + r * gh[:, 2 * H :], -clip, clip))
+        h = (1.0 - z) * n + z * h
+        outs.append(h)
+    out = torch.stack(outs, dim=1)
+    if reverse:
+        out = out.flip(1)
+    return out, h
+
+
+def run_clipped_gru(
+    gru: nn.GRU,
+    x: torch.Tensor,
+    h0: Optional[torch.Tensor] = None,
+    clip: float = 4.0,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Run an nn.GRU with symmetric gate/candidate pre-activation clipping matching ONNX GRU.clip."""
+    orig_dtype = x.dtype
+    B, _T, _D = x.shape
+    H = gru.hidden_size
+    n_dir = 2 if gru.bidirectional else 1
+    in_inf = torch.is_inference_mode_enabled()
+    ctx = torch.inference_mode(False) if in_inf else torch.enable_grad() if torch.is_grad_enabled() else torch.no_grad()
+    with ctx, torch.amp.autocast(device_type=x.device.type, enabled=False):
+        with torch.no_grad() if in_inf else torch.enable_grad() if torch.is_grad_enabled() else torch.no_grad():
+            cur = x.float().clone() if in_inf else x.float()
+            if h0 is None:
+                h0_eff = cur.new_zeros((gru.num_layers * n_dir, B, H))
+            else:
+                h0_eff = h0.to(dtype=torch.float32, device=x.device)
+                if in_inf:
+                    h0_eff = h0_eff.clone()
+            hn_list: List[torch.Tensor] = []
+            for l in range(gru.num_layers):
+                of, hf = _clipped_gru_dir(
+                    cur,
+                    h0_eff[l * n_dir],
+                    getattr(gru, f"weight_ih_l{l}").float(),
+                    getattr(gru, f"weight_hh_l{l}").float(),
+                    getattr(gru, f"bias_ih_l{l}").float(),
+                    getattr(gru, f"bias_hh_l{l}").float(),
+                    clip,
+                    False,
+                )
+                hn_list.append(hf)
+                if gru.bidirectional:
+                    ob, hb = _clipped_gru_dir(
+                        cur,
+                        h0_eff[l * n_dir + 1],
+                        getattr(gru, f"weight_ih_l{l}_reverse").float(),
+                        getattr(gru, f"weight_hh_l{l}_reverse").float(),
+                        getattr(gru, f"bias_ih_l{l}_reverse").float(),
+                        getattr(gru, f"bias_hh_l{l}_reverse").float(),
+                        clip,
+                        True,
+                    )
+                    hn_list.append(hb)
+                    cur = torch.cat([of, ob], dim=-1)
+                else:
+                    cur = of
+            return cur.to(orig_dtype), torch.stack(hn_list, dim=0)
+
+
 def run_gru_with_gates(
     gru: nn.GRU,
     x: torch.Tensor,
     h0: Optional[torch.Tensor] = None,
     collect_z: bool = False,
+    clip: float = 0.0,
 ) -> Tuple[torch.Tensor, torch.Tensor, List[torch.Tensor]]:
     """Run an nn.GRU and optionally return exact pre-sigmoid update-gate logits per layer/direction."""
+    if clip > 0.0:
+        out, hn = run_clipped_gru(gru, x, h0=h0, clip=clip)
+        return out, hn, []
     if not collect_z:
         out, hn = gru(x, h0)
         return out, hn, []
@@ -390,12 +482,14 @@ class CleanBiGRU(nn.Module):
         pool_stride: int = 4,
         down_channels: int = 8,
         causal: bool = False,
+        gru_clip: float = 0.0,
     ):
         super().__init__()
         self.channels = int(channels)
         self.n_freq = int(n_freq)
         self.pool_stride = int(pool_stride)
         self.down_channels = int(down_channels)
+        self.gru_clip = float(gru_clip)
         self.pooled_f = math.ceil(n_freq / self.pool_stride)
         self.down = nn.Sequential(
             nn.Conv2d(channels, self.down_channels, kernel_size=(5, 1), stride=(self.pool_stride, 1), padding=(2, 0), bias=False),
@@ -427,7 +521,9 @@ class CleanBiGRU(nn.Module):
         B, C, F_len, T = x.shape
         d = self.down(x)
         seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
-        gout, hn, az_list = run_gru_with_gates(self.gru, seq, h0=h0, collect_z=collect_z)
+        gout, hn, az_list = run_gru_with_gates(
+            self.gru, seq, h0=h0, collect_z=collect_z, clip=self.gru_clip
+        )
         g2d = self.proj(gout).reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
         y = self.up_bn(self.up_conv(g2d))
         up = (
@@ -600,6 +696,7 @@ class HSPEConfig:
     use_local_rms: bool = False
     local_offline_rms: bool = False
     bounded_horizon: bool = False
+    gru_clip: float = 0.0
     minimal_conf: bool = False
     use_rich_conf: bool = True
     decode_window: int = 1
@@ -713,6 +810,7 @@ class HSPENet(nn.Module):
                     pool_stride=4,
                     down_channels=c.gru_down_ch,
                     causal=c.causal,
+                    gru_clip=c.gru_clip,
                 )
             if c.post_octave_block:
                 self.post_oct_block = HarmoTemporalBlock(
@@ -1035,9 +1133,13 @@ class HSPENet(nn.Module):
             c_in = torch.cat([ch_max, aux_cues[:, : len(self.cfg.windows), :].to(ch_max.dtype)], dim=1)
 
         if self.conf_gru is not None:
-            if h0_conf is not None or return_aux or collect_z:
+            if h0_conf is not None or return_aux or collect_z or self.cfg.gru_clip > 0.0:
                 cf_seq, hn_conf, az_conf = run_gru_with_gates(
-                    self.conf_gru, c_in.transpose(1, 2), h0=h0_conf, collect_z=collect_z
+                    self.conf_gru,
+                    c_in.transpose(1, 2),
+                    h0=h0_conf,
+                    collect_z=collect_z,
+                    clip=self.cfg.gru_clip,
                 )
                 az_list.extend(az_conf)
             else:
