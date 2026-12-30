@@ -1318,16 +1318,22 @@ def main():
                         bpo=cfg.bpo,
                     )
                     if want_z and aux is not None and aux["az_list"]:
+                        a_frame_max = max(a_max + 0.85, math.log(0.988 / 0.012))
                         z_terms = []
+                        z_mean_max = 0.0
                         z_max_val = 0.0
                         for az in aux["az_list"]:
                             az_f = az.float()
-                            exc = torch.nn.functional.relu(az_f - a_max)
-                            z_terms.append(exc.pow(2).mean() + 0.25 * exc.amax(dim=1).pow(2).mean())
-                            z_max_val = max(z_max_val, float(torch.sigmoid(az_f.detach()).amax().item()))
+                            mean_exc = torch.nn.functional.relu(az_f.mean(dim=1) - a_max)
+                            frame_exc = torch.nn.functional.relu(az_f - a_frame_max)
+                            z_terms.append(mean_exc.pow(2).mean() + 0.1 * frame_exc.pow(2).mean())
+                            z_det = torch.sigmoid(az_f.detach())
+                            z_mean_max = max(z_mean_max, float(z_det.mean(dim=1).amax().item()))
+                            z_max_val = max(z_max_val, float(z_det.amax().item()))
                         z_pen = sum(z_terms)
                         loss = loss + args.gru_z_weight * z_pen
                         m["gru_z_pen"] = float(z_pen.detach())
+                        m["gru_z_mean_max"] = z_mean_max
                         m["gru_z_max"] = z_max_val
                         m["loss"] = float(loss.detach())
                     if args.clean_sym_weight > 0.0 and not cfg.causal:

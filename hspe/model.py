@@ -976,7 +976,7 @@ class HSPENet(nn.Module):
             elif self.cfg.local_offline_rms:
                 rel_mean = (rms - F.avg_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
                 rel_max = (rms - F.max_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
-                rel_local = (rms - F.avg_pool1d(F.pad(rms, (25, 25), mode="replicate"), 51, stride=1)).to(ch_max.dtype)
+                rel_local = (rms - F.avg_pool1d(F.pad(rms, (50, 50), mode="replicate"), 101, stride=1)).to(ch_max.dtype)
             else:
                 rel_mean = (rms - rms.mean(dim=-1, keepdim=True)).to(ch_max.dtype)
                 rel_max = (rms - rms.amax(dim=-1, keepdim=True)).to(ch_max.dtype)
