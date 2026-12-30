@@ -63,10 +63,13 @@ def resolve_model_path(
         f"HSPE ONNX model not found: {raw!r}. Pass a valid .onnx path or one of: 'offline', 'fast'."
     )
 
-# Include FiLM and confidence convolutions, plus 6 centered STFT frames
-# offline or 3 STFT frames and a previous phase frame in causal mode.
-OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 54 + 6
-OFFLINE_WINDOW_FRAMES = 3000
+# Keep inference windows near the training horizon (~2.0-2.5 s) with smooth
+# overlap crossfading so multi-minute audio with dynamic loudness shifts never
+# suffers clip-wide RMS suppression or unbounded recurrent state drift.
+OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
+OFFLINE_WINDOW_FRAMES = 250
+FAST_WINDOW_FRAMES = 200
+WINDOW_FADE_FRAMES = 25
 REALTIME_LEFT_FRAMES = 108 + 3 + 1
 REALTIME_RIGHT_FRAMES = 4
 
@@ -137,9 +140,12 @@ class HSPEPredictor:
         self.causal = meta.get("causal", "False").lower() == "true"
 
         self.stream_left = int(meta.get("stream_left_frames", REALTIME_LEFT_FRAMES))
-        self.stateful = self.causal and any(
+        has_state_io = self.causal and any(
             x.name == "history" for x in self.session.get_overridable_initializers()
         )
+        # V2.0 Fast exports (stream_left_frames == 151) use bounded rolling audio
+        # context rather than unbounded GRU history carry to prevent long-stream drift.
+        self.stateful = has_state_io and self.stream_left < 120
 
     def _run_chunk(self, audio: np.ndarray, fmin: float, fmax: float) -> Tuple[np.ndarray, np.ndarray]:
         pitch, conf, _ = self._infer(audio, fmin, fmax)
@@ -198,26 +204,54 @@ class HSPEPredictor:
             lo, hi = self.model_fmin, self.model_fmax
 
         n = max(1, len(sig) // self.hop)
-        if n <= OFFLINE_WINDOW_FRAMES:
+        win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
+        if n <= win_frames:
             pitch, conf = self._run_chunk(sig, lo, hi)
         else:
             left_pad = self.stream_left if self.causal else OFFLINE_LEFT_FRAMES
             right_pad = REALTIME_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
-            p_parts, c_parts = [], []
-            history = None
-            for start in range(0, n, OFFLINE_WINDOW_FRAMES):
-                end = min(start + OFFLINE_WINDOW_FRAMES, n)
-                l = max(0, start - left_pad)
+            fade = min(WINDOW_FADE_FRAMES, win_frames // 2)
+            step = win_frames - fade
+            pitch = np.zeros(n, dtype=np.float64)
+            conf = np.zeros(n, dtype=np.float64)
+            w_acc = np.zeros(n, dtype=np.float64)
+            pos = 0
+            while pos < n:
+                end = min(pos + win_frames, n)
+                l = max(0, pos - left_pad)
                 r = min(len(sig), (end + right_pad) * self.hop) if end < n else len(sig)
-                pw, cw, states = self._infer(
-                    sig[l * self.hop : r], lo, hi, history=history, save_state=end < n
+                pw, cw, _ = self._infer(sig[l * self.hop : r], lo, hi)
+                ps = pw[pos - l : end - l]
+                cs = cw[pos - l : end - l]
+                m = len(ps)
+                w = np.ones(m, dtype=np.float64)
+                if pos > 0 and fade > 0:
+                    k = min(fade, m)
+                    w[:k] = np.linspace(0.5 / k, 1.0 - 0.5 / k, k)
+                if end < n and fade > 0:
+                    k = min(fade, m)
+                    w[m - k :] = np.minimum(w[m - k :], np.linspace(1.0 - 0.5 / k, 0.5 / k, k))
+                sl = slice(pos, end)
+                prev_w = w_acc[sl]
+                has_prev = prev_w > 0
+                tot_w = prev_w + w
+                agree = has_prev & (
+                    np.abs(np.log(np.maximum(ps, 1.0) / np.maximum(pitch[sl], 1.0))) < 0.12
                 )
-                if states is not None:
-                    history = states[:, max(0, end - left_pad) - l : end - l].copy()
-                p_parts.append(pw[start - l : end - l])
-                c_parts.append(cw[start - l : end - l])
-            pitch = np.concatenate(p_parts)
-            conf = np.concatenate(c_parts)
+                p_dom = np.where(~has_prev | (w >= prev_w), ps, pitch[sl])
+                p_blend = np.exp(
+                    (
+                        prev_w * np.log(np.maximum(pitch[sl], 1.0))
+                        + w * np.log(np.maximum(ps, 1.0))
+                    )
+                    / np.maximum(tot_w, 1e-12)
+                )
+                pitch[sl] = np.where(agree, p_blend, p_dom)
+                conf[sl] = (prev_w * conf[sl] + w * cs) / np.maximum(tot_w, 1e-12)
+                w_acc[sl] = tot_w
+                if end == n:
+                    break
+                pos += step
 
         timestamps = np.arange(len(pitch), dtype=np.float64) * (self.hop / float(self.sample_rate))
         return PitchResult(timestamps=timestamps, pitch_hz=pitch, confidence=conf)
