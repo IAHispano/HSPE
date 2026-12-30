@@ -255,6 +255,7 @@ class ChunkDataset(Dataset):
         subharm_max_tone: float = 0.08,
         singing_musdb_prob: float = 0.0,
         gain_swell_prob: float = 0.0,
+        gain_step_prob: float = 0.0,
     ):
         self.datasets = list(datasets)
         self.pools = pools
@@ -277,6 +278,7 @@ class ChunkDataset(Dataset):
         self.subharm_max_tone = float(subharm_max_tone)
         self.singing_musdb_prob = float(singing_musdb_prob)
         self.gain_swell_prob = float(gain_swell_prob)
+        self.gain_step_prob = float(gain_step_prob)
 
         self.chunk_samples = int(round(chunk_seconds * SAMPLE_RATE / self.hop)) * self.hop
         self.ctx_samples = int(round(ctx_seconds * SAMPLE_RATE / self.hop)) * self.hop
@@ -413,6 +415,7 @@ class ChunkDataset(Dataset):
                 subharm_max_tone=self.subharm_max_tone,
                 musdb_boost_prob=self.singing_musdb_prob if is_singing else 0.0,
                 gain_swell_prob=self.gain_swell_prob,
+                gain_step_prob=self.gain_step_prob,
             )
         )
         return out
@@ -535,6 +538,7 @@ def build_loader(
     subharm_max_tone: float = 0.08,
     singing_musdb_prob: float = 0.0,
     gain_swell_prob: float = 0.0,
+    gain_step_prob: float = 0.0,
 ) -> Tuple[DataLoader, CorpusMixSampler]:
     datasets = [d for d, _w in corpora]
     weights = [w for _d, w in corpora]
@@ -558,6 +562,7 @@ def build_loader(
         subharm_max_tone=subharm_max_tone,
         singing_musdb_prob=singing_musdb_prob,
         gain_swell_prob=gain_swell_prob,
+        gain_step_prob=gain_step_prob,
     )
     sampler = CorpusMixSampler([len(d) for d in datasets], weights, seed=seed, epoch_samples=epoch_samples)
     kw = {"num_workers": workers}

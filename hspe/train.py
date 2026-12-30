@@ -283,6 +283,67 @@ def make_preset_config(preset: str) -> HSPEConfig:
             conf_gru_hidden=48,
             minimal_conf=True,
         )
+    if preset == "v2_1_offline":
+        # Drift-proof HSPE v2.1 Offline (~62x RT, 6.58 MB, 1.12M params):
+        # Identical backbone to v2_clean_flagship, replacing global clip RMS with
+        # strictly local even-symmetric pools (2.01 s / 0.51 s) and bounded GRU horizon.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(480, 960, 1920),
+            phase_windows=(960,),
+            use_harmonic_stack=True,
+            bpo=36,
+            channels=24,
+            proj_channels=8,
+            blocks=(
+                (7, 1, 5, 1, 0, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (7, 2, 5, 4, 0, False),
+                (5, -1, 5, 8, 0, False),
+            ),
+            causal=False,
+            use_bigru=True,
+            bigru_hidden=128,
+            gru_layers=2,
+            gru_down_ch=8,
+            post_octave_block=False,
+            gru_conf_dim=24,
+            conf_gru_hidden=48,
+            local_offline_rms=True,
+            bounded_horizon=True,
+            minimal_conf=True,
+        )
+    if preset == "v2_1_fast":
+        # Drift-proof HSPE-Fast v2.1 (~277x RT, 0.96 MB, 40 ms lookahead, exact stateful streaming):
+        # Identical backbone to hspe_v2_fast trained with bounded GRU horizon + TBPTT carry.
+        return HSPEConfig(
+            arch="clean_v2",
+            windows=(960,),
+            phase_windows=(960,),
+            harmonics=(0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0),
+            phase_harmonics=(0.5, 1.0, 2.0, 3.0),
+            bpo=24,
+            channels=16,
+            proj_channels=8,
+            conf_channels=24,
+            blocks=(
+                (7, 1, 5, 1, 1, False),
+                (5, -1, 3, 1, 0, False),
+                (7, 1, 5, 2, 0, False),
+                (5, -1, 5, 4, 0, False),
+            ),
+            causal=True,
+            use_bigru=True,
+            bigru_hidden=64,
+            gru_layers=1,
+            gru_down_ch=8,
+            post_octave_block=False,
+            gru_conf_dim=16,
+            conf_gru_hidden=0,
+            bounded_horizon=True,
+            minimal_conf=True,
+        )
     if preset == "v2_a3_multires":
         # Clean, fast, 0.00 ms-lag Flagship Offline: (480, 960, 1920) + 1 phase (960) + C=24 +
         # SymSplitBiGRU(144, 2L, down=10) + minimal gain-invariant 48-BiGRU confidence head
@@ -606,6 +667,14 @@ def _reverse_centered(audio: torch.Tensor, hop_size: int, n_frames: int) -> torc
     if tail > 0:
         rev = torch.nn.functional.pad(rev, (0, tail))
     return rev
+
+
+def _swap_bidir_h0(h0: torch.Tensor | None) -> torch.Tensor | None:
+    """Swap forward/backward initial hidden states for bidirectional time-reversal passes."""
+    if h0 is None:
+        return None
+    n_states, bsz, hidden = h0.shape
+    return h0.view(n_states // 2, 2, bsz, hidden).flip(1).reshape(n_states, bsz, hidden).contiguous()
 
 
 def augment_batch(
@@ -935,6 +1004,14 @@ def main():
     parser.add_argument("--subharm-max-tone", type=float, default=0.08)
     parser.add_argument("--singing-musdb-prob", type=float, default=0.0)
     parser.add_argument("--gain-swell-prob", type=float, default=0.0)
+    parser.add_argument("--gain-step-prob", type=float, default=0.0,
+                        help="Probability of +/-6..18 dB interior loudness step preserving SNR")
+    parser.add_argument("--gru-z-cap", type=float, default=0.0,
+                        help="Upper bound on GRU update gate z_t (e.g. 0.95 -> 99%% decay in 0.9s; 0 disables)")
+    parser.add_argument("--gru-z-weight", type=float, default=0.0,
+                        help="Penalty weight for GRU update-gate logits exceeding logit(gru-z-cap)")
+    parser.add_argument("--tbptt-carry-prob", type=float, default=0.0,
+                        help="Per-sample probability of carrying detached GRU states across consecutive batches")
     parser.add_argument("--fine-cents-weight", type=float, default=0.35)
     parser.add_argument("--velocity-weight", type=float, default=0.15)
     parser.add_argument("--voicing-weight", type=float, default=0.25)
@@ -1039,6 +1116,7 @@ def main():
         subharm_max_tone=args.subharm_max_tone,
         singing_musdb_prob=args.singing_musdb_prob,
         gain_swell_prob=args.gain_swell_prob,
+        gain_step_prob=args.gain_step_prob,
         epoch_samples=args.batch_size * 2 if args.dry_run else args.epoch_samples,
     )
 
@@ -1100,6 +1178,14 @@ def main():
         omit.add("singing_musdb_prob")
     if not args.gain_swell_prob:
         omit.add("gain_swell_prob")
+    if not args.gain_step_prob:
+        omit.add("gain_step_prob")
+    if not args.gru_z_cap:
+        omit.add("gru_z_cap")
+    if not args.gru_z_weight:
+        omit.add("gru_z_weight")
+    if not args.tbptt_carry_prob:
+        omit.add("tbptt_carry_prob")
     if not args.soft_f1_weight:
         omit.add("soft_f1_weight")
     if not args.clean_rev_prob:
@@ -1159,6 +1245,11 @@ def main():
     margin_frames = int(round(args.margin_seconds * SAMPLE_RATE / cfg.hop_size))
     margin_samples = margin_frames * cfg.hop_size
     cold_rng = np.random.default_rng(args.seed + 7919)
+    want_z = args.gru_z_cap > 0.0 and args.gru_z_weight > 0.0
+    if want_z and not (0.0 < args.gru_z_cap < 1.0):
+        parser.error("--gru-z-cap must be in (0, 1)")
+    a_max = math.log(args.gru_z_cap / (1.0 - args.gru_z_cap)) if want_z else 0.0
+    want_aux = want_z or args.tbptt_carry_prob > 0.0
     with open(log_path, "a" if first_epoch > 1 else "w") as log_fh:
         for epoch in range(first_epoch, max_epochs + 1):
             t0 = time.time()
@@ -1166,11 +1257,31 @@ def main():
             model.train()
             agg: Dict[str, List[float]] = {}
             steps = 0
+            prev_h_bigru = None
+            prev_h_conf = None
+            tbptt_gen = torch.Generator(device=device)
+            tbptt_gen.manual_seed(int(args.seed) + epoch * 1009)
             for aug in rendered_batches(
                 loader, ctx_drop, cfg.hop_size, device, paired=teacher is not None, clean_rev_prob=args.clean_rev_prob
             ):
                 opt.zero_grad(set_to_none=True)
                 cold_cut = args.cold_start_prob > 0.0 and margin_frames > 0 and cold_rng.random() < args.cold_start_prob
+                audio_in = aug["audio"][:, margin_samples:] if cold_cut else aug["audio"]
+                pitch_tgt = aug["pitch"][:, margin_frames:] if cold_cut else aug["pitch"]
+                h0_bigru = None
+                h0_conf = None
+                if args.tbptt_carry_prob > 0.0 and not cold_cut:
+                    bsz = audio_in.shape[0]
+                    keep = (torch.rand(bsz, device=device, generator=tbptt_gen) < args.tbptt_carry_prob)
+                    perm = torch.randperm(bsz, device=device, generator=tbptt_gen)
+                    if prev_h_bigru is not None and prev_h_bigru.shape[1] == bsz:
+                        h0_bigru = (
+                            prev_h_bigru[:, perm, :] * keep.to(prev_h_bigru.dtype).view(1, bsz, 1)
+                        ).contiguous()
+                    if prev_h_conf is not None and prev_h_conf.shape[1] == bsz:
+                        h0_conf = (
+                            prev_h_conf[:, perm, :] * keep.to(prev_h_conf.dtype).view(1, bsz, 1)
+                        ).contiguous()
                 with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
                     if teacher is not None:
                         with torch.no_grad():
@@ -1178,9 +1289,21 @@ def main():
                             if cold_cut:
                                 clean_pitch = clean_pitch[:, margin_frames:]
                                 clean_voice = clean_voice[:, margin_frames:]
-                    audio_in = aug["audio"][:, margin_samples:] if cold_cut else aug["audio"]
-                    pitch_tgt = aug["pitch"][:, margin_frames:] if cold_cut else aug["pitch"]
-                    plogits, clogits, vlogits = model(audio_in)
+                    if want_aux:
+                        plogits, clogits, vlogits, aux = model(
+                            audio_in,
+                            h0_bigru=h0_bigru,
+                            h0_conf=h0_conf,
+                            return_aux=True,
+                            collect_z=want_z,
+                        )
+                        if aux["hn_bigru"] is not None:
+                            prev_h_bigru = aux["hn_bigru"].detach()
+                        if aux["hn_conf"] is not None:
+                            prev_h_conf = aux["hn_conf"].detach()
+                    else:
+                        plogits, clogits, vlogits = model(audio_in)
+                        aux = None
                     loss, m = compute_hspe_loss(
                         plogits,
                         clogits,
@@ -1194,12 +1317,27 @@ def main():
                         soft_f1_weight=args.soft_f1_weight,
                         bpo=cfg.bpo,
                     )
+                    if want_z and aux is not None and aux["az_list"]:
+                        z_terms = []
+                        z_max_val = 0.0
+                        for az in aux["az_list"]:
+                            az_f = az.float()
+                            exc = torch.nn.functional.relu(az_f - a_max)
+                            z_terms.append(exc.pow(2).mean() + 0.25 * exc.amax(dim=1).pow(2).mean())
+                            z_max_val = max(z_max_val, float(torch.sigmoid(az_f.detach()).amax().item()))
+                        z_pen = sum(z_terms)
+                        loss = loss + args.gru_z_weight * z_pen
+                        m["gru_z_pen"] = float(z_pen.detach())
+                        m["gru_z_max"] = z_max_val
+                        m["loss"] = float(loss.detach())
                     if args.clean_sym_weight > 0.0 and not cfg.causal:
                         sym_rows = torch.nonzero(aug["sym_ok"], as_tuple=False).squeeze(-1)
                         if sym_rows.numel() >= 2:
                             nf_s = pitch_tgt.shape[1]
                             rev_in = _reverse_centered(audio_in[sym_rows], cfg.hop_size, nf_s)
-                            plogits_rev, _, _ = model(rev_in)
+                            rev_hb = _swap_bidir_h0(h0_bigru[:, sym_rows]) if h0_bigru is not None else None
+                            rev_hc = _swap_bidir_h0(h0_conf[:, sym_rows]) if h0_conf is not None else None
+                            plogits_rev, _, _ = model(rev_in, h0_bigru=rev_hb, h0_conf=rev_hc)
                             z1 = plogits[sym_rows].float()
                             z2 = plogits_rev.flip(1).float()
                             _, vmask = frame_masks(pitch_tgt[sym_rows])

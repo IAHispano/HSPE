@@ -64,11 +64,14 @@ def resolve_model_path(
     )
 
 # Keep inference windows near the training horizon (~2.0-2.5 s) with smooth
-# overlap crossfading so multi-minute audio with dynamic loudness shifts never
-# suffers clip-wide RMS suppression or unbounded recurrent state drift.
+# overlap crossfading for legacy v2.0 graphs whose GRUs / clip-wide RMS can
+# drift on multi-minute audio. Bounded-horizon v2.1+ exports run full 30 s
+# single-pass windows at native speed with exact stateful streaming.
 OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
+LOCAL_OFFLINE_PAD_FRAMES = 100
 OFFLINE_WINDOW_FRAMES = 250
 FAST_WINDOW_FRAMES = 200
+BOUNDED_WINDOW_FRAMES = 3000
 WINDOW_FADE_FRAMES = 25
 REALTIME_LEFT_FRAMES = 108 + 3 + 1
 REALTIME_RIGHT_FRAMES = 4
@@ -140,12 +143,15 @@ class HSPEPredictor:
         self.causal = meta.get("causal", "False").lower() == "true"
 
         self.stream_left = int(meta.get("stream_left_frames", REALTIME_LEFT_FRAMES))
+        self.bounded_horizon = meta.get("bounded_horizon", "False").lower() == "true"
+        self.local_offline_rms = meta.get("local_offline_rms", "False").lower() == "true"
         has_state_io = self.causal and any(
             x.name == "history" for x in self.session.get_overridable_initializers()
         )
-        # V2.0 Fast exports (stream_left_frames == 151) use bounded rolling audio
-        # context rather than unbounded GRU history carry to prevent long-stream drift.
-        self.stateful = has_state_io and self.stream_left < 120
+        # Legacy V2.0 Fast exports (stream_left_frames == 151, bounded_horizon == False)
+        # use bounded rolling audio context rather than unbounded GRU history carry to
+        # prevent long-stream drift. Bounded-horizon v2.1+ exports use exact stateful carry.
+        self.stateful = has_state_io and (self.bounded_horizon or self.stream_left < 120)
 
     def _run_chunk(self, audio: np.ndarray, fmin: float, fmax: float) -> Tuple[np.ndarray, np.ndarray]:
         pitch, conf, _ = self._infer(audio, fmin, fmax)
@@ -204,12 +210,22 @@ class HSPEPredictor:
             lo, hi = self.model_fmin, self.model_fmax
 
         n = max(1, len(sig) // self.hop)
-        win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
+        if self.bounded_horizon:
+            win_frames = BOUNDED_WINDOW_FRAMES
+        else:
+            win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
         if n <= win_frames:
             pitch, conf = self._run_chunk(sig, lo, hi)
         else:
-            left_pad = self.stream_left if self.causal else OFFLINE_LEFT_FRAMES
-            right_pad = REALTIME_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
+            if self.causal:
+                left_pad = self.stream_left
+                right_pad = REALTIME_RIGHT_FRAMES
+            elif self.local_offline_rms:
+                left_pad = LOCAL_OFFLINE_PAD_FRAMES
+                right_pad = LOCAL_OFFLINE_PAD_FRAMES
+            else:
+                left_pad = OFFLINE_LEFT_FRAMES
+                right_pad = OFFLINE_RIGHT_FRAMES
             fade = min(WINDOW_FADE_FRAMES, win_frames // 2)
             step = win_frames - fade
             pitch = np.zeros(n, dtype=np.float64)
@@ -343,8 +359,9 @@ class HSPEStream:
             self.fmin, self.fmax = predictor.model_fmin, predictor.model_fmax
         self.hop = predictor.hop
         self.sr = predictor.sample_rate
-        self.left_frames = predictor.stream_left if predictor.causal else OFFLINE_LEFT_FRAMES
-        self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else OFFLINE_RIGHT_FRAMES
+        offline_pad = LOCAL_OFFLINE_PAD_FRAMES if predictor.local_offline_rms else OFFLINE_LEFT_FRAMES
+        self.left_frames = predictor.stream_left if predictor.causal else offline_pad
+        self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else offline_pad
 
         self._buf = np.zeros(0, dtype=np.float32)
         self._buf_start_frame = 0

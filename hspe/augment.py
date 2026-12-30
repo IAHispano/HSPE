@@ -131,6 +131,7 @@ def draw_augmentation(
     subharm_max_tone: float = 0.08,
     musdb_boost_prob: float = 0.0,
     gain_swell_prob: float = 0.0,
+    gain_step_prob: float = 0.0,
 ) -> Dict:
     rng = stage_rng(seed, key, SALT_PATTERN)
     pat_idx = int(rng.choice(len(PATTERNS), p=PATTERN_PROBS))
@@ -229,6 +230,15 @@ def draw_augmentation(
             gain_swell_db = float(grng.uniform(4.0, 10.0))
             gain_swell_phase = float(grng.uniform(0.0, 2.0 * math.pi))
 
+    gain_step_db = 0.0
+    gain_step_pos = 0.5
+    if gain_step_prob > 0.0 and has_voice:
+        st_rng = stage_rng(seed, key, SALT_SUBHARM + 2)
+        if st_rng.random() < gain_step_prob:
+            mag = float(st_rng.uniform(6.0, 18.0))
+            gain_step_db = mag if st_rng.random() < 0.5 else -mag
+            gain_step_pos = float(st_rng.uniform(0.20, 0.80))
+
     return {
         "stage_on": np.array([int(s in stages) for s in STAGE_ORDER], np.int64),
         "has_voice": np.int64(int(has_voice)),
@@ -257,6 +267,8 @@ def draw_augmentation(
         "subharm_min_f0": np.float32(subharm_min_f0),
         "gain_swell_db": np.float32(gain_swell_db),
         "gain_swell_phase": np.float32(gain_swell_phase),
+        "gain_step_db": np.float32(gain_step_db),
+        "gain_step_pos": np.float32(gain_step_pos),
     }
 
 
@@ -550,6 +562,20 @@ def render(batch: Dict[str, torch.Tensor], ctx: int, hop_size: int = DEFAULT_HOP
     y = apply_codec(y, batch["codec"], sr, C)
 
     y = y[:, C:]
+    if "gain_step_db" in batch:
+        gs_db = batch["gain_step_db"].float()
+        gs_rows = torch.nonzero(gs_db != 0.0, as_tuple=False).squeeze(-1)
+        if gs_rows.numel():
+            L_out = y.shape[-1]
+            pos = batch["gain_step_pos"][gs_rows].float().unsqueeze(-1)
+            t_norm = torch.linspace(0.0, 1.0, L_out, device=y.device, dtype=torch.float32).unsqueeze(0)
+            ramp = max(1e-3, 640.0 / float(max(1, L_out)))  # 40 ms smooth step transition
+            alpha_s = ((t_norm - (pos - 0.5 * ramp)) / ramp).clamp(0.0, 1.0)
+            gate = 0.5 - 0.5 * torch.cos(math.pi * alpha_s)
+            env = torch.pow(10.0, (gate * gs_db[gs_rows].unsqueeze(-1)) / 20.0)
+            y_gs = y.clone()
+            y_gs[gs_rows] = match_level(y[gs_rows] * env, y[gs_rows], 0)
+            y = y_gs
     level_rows = rows_of("level")
     if level_rows.numel():
         rows = level_rows

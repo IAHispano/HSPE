@@ -600,6 +600,10 @@ class ExportHSPEONNX(nn.Module):
                 rel_mean = rms - F.avg_pool1d(F.pad(rms, (31, 0), mode="replicate"), 32, stride=1)
                 rel_max = rms - F.max_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
                 rel_local = rms - F.avg_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)
+            elif self.cfg.local_offline_rms:
+                rel_mean = rms - F.avg_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)
+                rel_max = rms - F.max_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)
+                rel_local = rms - F.avg_pool1d(F.pad(rms, (25, 25), mode="replicate"), 51, stride=1)
             else:
                 rel_mean = rms - rms.mean(dim=-1, keepdim=True)
                 rel_max = rms - rms.amax(dim=-1, keepdim=True)
@@ -841,6 +845,8 @@ def export_model_to_onnx(
         "causal": str(model.cfg.causal),
         "use_bigru": str(model.cfg.use_bigru),
         "symmetric_bigru": str(model.cfg.symmetric_bigru),
+        "local_offline_rms": str(bool(getattr(model.cfg, "local_offline_rms", False))),
+        "bounded_horizon": str(bool(getattr(model.cfg, "bounded_horizon", False))),
         "bpo": str(model.cfg.bpo),
         "pads_fused": str(n_pads_fused),
     }

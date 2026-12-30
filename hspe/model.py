@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Optional, Tuple
+import warnings
+from typing import Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -292,6 +293,91 @@ class FrequencySubsampleBiGRU(nn.Module):
         return F.relu(x + self.bn(up))
 
 
+def run_gru_with_gates(
+    gru: nn.GRU,
+    x: torch.Tensor,
+    h0: Optional[torch.Tensor] = None,
+    collect_z: bool = False,
+) -> Tuple[torch.Tensor, torch.Tensor, List[torch.Tensor]]:
+    """Run an nn.GRU and optionally return exact pre-sigmoid update-gate logits per layer/direction."""
+    if not collect_z:
+        out, hn = gru(x, h0)
+        return out, hn, []
+
+    B, _T, _D = x.shape
+    H = gru.hidden_size
+    n_dir = 2 if gru.bidirectional else 1
+    if h0 is None:
+        h0_eff = x.new_zeros((gru.num_layers * n_dir, B, H))
+    else:
+        h0_eff = h0.to(dtype=x.dtype, device=x.device)
+
+    az_list: List[torch.Tensor] = []
+    if gru.num_layers == 1:
+        out, hn = gru(x, h0_eff)
+        w_ih, w_hh = gru.weight_ih_l0, gru.weight_hh_l0
+        b_ih, b_hh = gru.bias_ih_l0, gru.bias_hh_l0
+        hf = out[..., :H]
+        hf_prev = torch.cat([h0_eff[0:1].transpose(0, 1), hf[:, :-1, :]], dim=1)
+        az_list.append(
+            F.linear(x, w_ih[H : 2 * H], b_ih[H : 2 * H])
+            + F.linear(hf_prev, w_hh[H : 2 * H], b_hh[H : 2 * H])
+        )
+        if gru.bidirectional:
+            w_ih_r, w_hh_r = gru.weight_ih_l0_reverse, gru.weight_hh_l0_reverse
+            b_ih_r, b_hh_r = gru.bias_ih_l0_reverse, gru.bias_hh_l0_reverse
+            hb = out[..., H:]
+            hb_prev = torch.cat([hb[:, 1:, :], h0_eff[1:2].transpose(0, 1)], dim=1)
+            az_list.append(
+                F.linear(x, w_ih_r[H : 2 * H], b_ih_r[H : 2 * H])
+                + F.linear(hb_prev, w_hh_r[H : 2 * H], b_hh_r[H : 2 * H])
+            )
+        return out, hn, az_list
+
+    cur = x
+    hn_list: List[torch.Tensor] = []
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        for l in range(gru.num_layers):
+            h0_l = h0_eff[l * n_dir : (l + 1) * n_dir].contiguous()
+            w_f = [
+                getattr(gru, f"weight_ih_l{l}"),
+                getattr(gru, f"weight_hh_l{l}"),
+                getattr(gru, f"bias_ih_l{l}"),
+                getattr(gru, f"bias_hh_l{l}"),
+            ]
+            if gru.bidirectional:
+                w_b = [
+                    getattr(gru, f"weight_ih_l{l}_reverse"),
+                    getattr(gru, f"weight_hh_l{l}_reverse"),
+                    getattr(gru, f"bias_ih_l{l}_reverse"),
+                    getattr(gru, f"bias_hh_l{l}_reverse"),
+                ]
+                params = w_f + w_b
+            else:
+                w_b = None
+                params = w_f
+            out_l, hn_l = torch._VF.gru(
+                cur, h0_l, params, True, 1, 0.0, gru.training, gru.bidirectional, True
+            )
+            hn_list.append(hn_l)
+            hf = out_l[..., :H]
+            hf_prev = torch.cat([h0_l[0:1].transpose(0, 1), hf[:, :-1, :]], dim=1)
+            az_list.append(
+                F.linear(cur, w_f[0][H : 2 * H], w_f[2][H : 2 * H])
+                + F.linear(hf_prev, w_f[1][H : 2 * H], w_f[3][H : 2 * H])
+            )
+            if w_b is not None:
+                hb = out_l[..., H:]
+                hb_prev = torch.cat([hb[:, 1:, :], h0_l[1:2].transpose(0, 1)], dim=1)
+                az_list.append(
+                    F.linear(cur, w_b[0][H : 2 * H], w_b[2][H : 2 * H])
+                    + F.linear(hb_prev, w_b[1][H : 2 * H], w_b[3][H : 2 * H])
+                )
+            cur = out_l
+    return cur, torch.cat(hn_list, dim=0), az_list
+
+
 class CleanBiGRU(nn.Module):
     """Frequency-pooled BiGRU with pure NCHWc stride-k PixelShuffle upsampling (zero Resize)."""
 
@@ -331,11 +417,17 @@ class CleanBiGRU(nn.Module):
         self.up_conv = nn.Conv2d(channels, channels * self.pool_stride, kernel_size=1, bias=False)
         self.up_bn = nn.BatchNorm2d(channels * self.pool_stride)
 
-    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    def forward(
+        self,
+        x: torch.Tensor,
+        h0: Optional[torch.Tensor] = None,
+        return_state: bool = False,
+        collect_z: bool = False,
+    ):
         B, C, F_len, T = x.shape
         d = self.down(x)
         seq = d.permute(0, 3, 1, 2).reshape(B, T, -1)
-        gout = self.gru(seq)[0]
+        gout, hn, az_list = run_gru_with_gates(self.gru, seq, h0=h0, collect_z=collect_z)
         g2d = self.proj(gout).reshape(B, T, C, self.pooled_f).permute(0, 2, 3, 1)
         y = self.up_bn(self.up_conv(g2d))
         up = (
@@ -343,7 +435,10 @@ class CleanBiGRU(nn.Module):
             .permute(0, 1, 3, 2, 4)
             .reshape(B, C, self.pooled_f * self.pool_stride, T)[:, :, :F_len, :]
         )
-        return F.relu(x + up), gout
+        out = F.relu(x + up)
+        if return_state or collect_z:
+            return out, gout, hn, az_list
+        return out, gout
 
 
 class SymSplitBiGRU(nn.Module):
@@ -503,6 +598,8 @@ class HSPEConfig:
     use_rel_rms: bool = False
     gain_invariant_conf: bool = False
     use_local_rms: bool = False
+    local_offline_rms: bool = False
+    bounded_horizon: bool = False
     minimal_conf: bool = False
     use_rich_conf: bool = True
     decode_window: int = 1
@@ -809,14 +906,32 @@ class HSPENet(nn.Module):
         return self.frontend.log_pitch_centers
 
     def forward_features(
-        self, feats: torch.Tensor, aux_cues: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        self,
+        feats: torch.Tensor,
+        aux_cues: torch.Tensor,
+        *,
+        h0_bigru: Optional[torch.Tensor] = None,
+        h0_conf: Optional[torch.Tensor] = None,
+        return_aux: bool = False,
+        collect_z: bool = False,
+    ):
         gout = None
+        hn_bigru = None
+        hn_conf = None
+        az_list: List[torch.Tensor] = []
         if self.cfg.arch == "clean_v2":
             h = self.stem(feats)
             for blk in self.blocks:
                 h = blk(h)
-            h, gout = self.bigru(h)
+            if isinstance(self.bigru, CleanBiGRU) and (return_aux or collect_z):
+                h, gout, hn_bigru, az_bigru = self.bigru(
+                    h, h0=h0_bigru, return_state=True, collect_z=collect_z
+                )
+                az_list.extend(az_bigru)
+            elif isinstance(self.bigru, CleanBiGRU) and h0_bigru is not None:
+                h, gout = self.bigru(h, h0=h0_bigru)
+            else:
+                h, gout = self.bigru(h)
             if self.post_oct_block is not None:
                 h = self.post_oct_block(h)
             h = self.post_block(h)
@@ -858,6 +973,10 @@ class HSPENet(nn.Module):
                 rel_mean = (rms - F.avg_pool1d(F.pad(rms, (31, 0), mode="replicate"), 32, stride=1)).to(ch_max.dtype)
                 rel_max = (rms - F.max_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)).to(ch_max.dtype)
                 rel_local = (rms - F.avg_pool1d(F.pad(rms, (127, 0), mode="replicate"), 128, stride=1)).to(ch_max.dtype)
+            elif self.cfg.local_offline_rms:
+                rel_mean = (rms - F.avg_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
+                rel_max = (rms - F.max_pool1d(F.pad(rms, (100, 100), mode="replicate"), 201, stride=1)).to(ch_max.dtype)
+                rel_local = (rms - F.avg_pool1d(F.pad(rms, (25, 25), mode="replicate"), 51, stride=1)).to(ch_max.dtype)
             else:
                 rel_mean = (rms - rms.mean(dim=-1, keepdim=True)).to(ch_max.dtype)
                 rel_max = (rms - rms.amax(dim=-1, keepdim=True)).to(ch_max.dtype)
@@ -916,18 +1035,45 @@ class HSPENet(nn.Module):
             c_in = torch.cat([ch_max, aux_cues[:, : len(self.cfg.windows), :].to(ch_max.dtype)], dim=1)
 
         if self.conf_gru is not None:
-            cf = self.conf_gru(c_in.transpose(1, 2))[0].transpose(1, 2)
+            if h0_conf is not None or return_aux or collect_z:
+                cf_seq, hn_conf, az_conf = run_gru_with_gates(
+                    self.conf_gru, c_in.transpose(1, 2), h0=h0_conf, collect_z=collect_z
+                )
+                az_list.extend(az_conf)
+            else:
+                cf_seq = self.conf_gru(c_in.transpose(1, 2))[0]
+            cf = cf_seq.transpose(1, 2)
         else:
             cf = self.conf_head(c_in)
         corr_logit = self.correctness_out(cf).squeeze(1)
         voic_logit = self.voicing_out(cf).squeeze(1)
+        if return_aux:
+            aux_out: Dict[str, object] = {
+                "hn_bigru": hn_bigru,
+                "hn_conf": hn_conf,
+                "az_list": az_list,
+            }
+            return z_map.transpose(1, 2), corr_logit, voic_logit, aux_out
         return z_map.transpose(1, 2), corr_logit, voic_logit
 
     def forward(
-        self, audio: torch.Tensor
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        self,
+        audio: torch.Tensor,
+        *,
+        h0_bigru: Optional[torch.Tensor] = None,
+        h0_conf: Optional[torch.Tensor] = None,
+        return_aux: bool = False,
+        collect_z: bool = False,
+    ):
         feats, aux_cues = self.frontend(audio)
-        return self.forward_features(feats, aux_cues)
+        return self.forward_features(
+            feats,
+            aux_cues,
+            h0_bigru=h0_bigru,
+            h0_conf=h0_conf,
+            return_aux=return_aux,
+            collect_z=collect_z,
+        )
 
     def receptive_field_frames(self) -> Tuple[int, int]:
         """Convolutional context through the confidence head, excluding STFT and GRU."""
@@ -977,6 +1123,9 @@ class HSPENet(nn.Module):
                     if isinstance(layer, TemporalConv1d):
                         conf_left += layer.span
             left = max(left, rms_left + conf_left)
+        elif not self.cfg.causal and self.cfg.local_offline_rms:
+            left = max(left, 100)
+            right = max(right, 100)
         return left, right
 
 
