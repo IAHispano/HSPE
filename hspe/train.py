@@ -284,9 +284,9 @@ def make_preset_config(preset: str) -> HSPEConfig:
             minimal_conf=True,
         )
     if preset == "v2_1_offline":
-        # Drift-proof HSPE v2.1 Offline (~62x RT, 6.58 MB, 1.12M params):
+        # HSPE v2.1 Offline:
         # Identical backbone to v2_clean_flagship, replacing global clip RMS with
-        # strictly local even-symmetric pools (2.01 s / 0.51 s) and bounded GRU horizon.
+        # symmetric local pools (401 / 801 / 101 frames) and clipped GRU activations.
         return HSPEConfig(
             arch="clean_v2",
             windows=(480, 960, 1920),
@@ -316,7 +316,7 @@ def make_preset_config(preset: str) -> HSPEConfig:
             minimal_conf=True,
         )
     if preset == "v2_1_fast":
-        # Drift-proof HSPE-Fast v2.1 (~277x RT, 0.96 MB, 40 ms lookahead, exact stateful streaming):
+        # HSPE-Fast v2.1 (40 ms lookahead, stateful streaming):
         # Identical backbone to hspe_v2_fast with native ONNX GRU gate clip=4.0 (z<=0.982) + TBPTT carry.
         return HSPEConfig(
             arch="clean_v2",

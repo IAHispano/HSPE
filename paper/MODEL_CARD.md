@@ -1,6 +1,16 @@
 # HSPE Model Card
 
-## Current release · v2.0.0
+## v2.1.0 long-recording update
+
+The [v2.1.0 files](https://huggingface.co/IAHispano/HSPE/tree/main/v2.1.0) use the same research and non-commercial evaluation terms. Install `hspe>=2.1.0` for the new model aliases and streaming state policy. Earlier clients use their existing version directories.
+
+- **Offline** retains the v2.0.0 network parameters. A standard ONNX loop bounds the context to 2.5 seconds of output plus up to 600 ms on either side. The PyTorch checkpoint includes an export flag for this policy. Direct network calls still operate on one window.
+- **Fast** uses a fine-tuned recurrent network with preactivations clipped to ±4. Its 40 ms lookahead excludes device buffers, resampling and computation. Call `flush()` at each recording boundary.
+- The [evaluation notes](https://github.com/IAHispano/HSPE/blob/main/paper/v2.1.0/README.md) separate short-clip accuracy, long-input behavior and streaming agreement. Older tables and speed measurements below describe the corresponding earlier models.
+
+In the local 90-cell pitch-benchmark run, **Offline scored 0.8304** and **Fast scored 0.8156**. Offline matched the v2.0.1 hotfix. Fast fell by 0.18 percentage points, with a paired 95% interval spanning zero. In a separate minute-long test, Fast improved from 0.9252 to 0.9375 on quiet audio following a loud section.
+
+## Previous release · v2.0.0
 
 Pretrained v2.0.0 weights live in the [versioned `v2.0.0/` directory](https://huggingface.co/IAHispano/HSPE/tree/main/v2.0.0) under the same research and non-commercial evaluation terms as V1 (`v1.1.0/` and root `v1.0.0` weights remain untouched for backwards compatibility). See [paper/v2.0.0/README.md](https://github.com/IAHispano/HSPE/blob/main/paper/v2.0.0/README.md) and the [Technical Paper](https://github.com/IAHispano/HSPE/blob/main/paper/manuscript/hspe_paper.pdf) for full ablations, negative experiments, per-corpus tables, and SHA-256 digests.
 

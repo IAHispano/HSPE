@@ -21,7 +21,7 @@ FMAX = 2134.0
 SILENCE_PEAK = 1e-5
 
 DEFAULT_HF_REPO = "IAHispano/HSPE"
-WEIGHTS_DIR = "v2.0.0"
+WEIGHTS_DIR = "v2.1.0"
 MODEL_VARIANTS = {
     "offline": "hspe_offline.onnx",
     "fast": "hspe_fast.onnx",
@@ -140,6 +140,7 @@ class HSPEPredictor:
         self.sample_rate = int(meta.get("sample_rate", SAMPLE_RATE))
         self.model_fmin = float(meta.get("fmin", FMIN))
         self.model_fmax = float(meta.get("fmax", FMAX))
+        self.windowed_offline = meta.get("windowed_offline", "").lower() == "true"
         self.causal = meta.get("causal", "False").lower() == "true"
 
         self.stream_left = int(meta.get("stream_left_frames", REALTIME_LEFT_FRAMES))
@@ -214,8 +215,24 @@ class HSPEPredictor:
             win_frames = BOUNDED_WINDOW_FRAMES
         else:
             win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
-        if n <= win_frames:
+        if self.windowed_offline or n <= win_frames:
             pitch, conf = self._run_chunk(sig, lo, hi)
+        elif self.bounded_horizon and self.stateful:
+            pitch = np.empty(n, dtype=np.float64)
+            conf = np.empty(n, dtype=np.float64)
+            history = None
+            for start in range(0, n, win_frames):
+                end = min(start + win_frames, n)
+                left = max(0, start - self.stream_left)
+                right = (end + REALTIME_RIGHT_FRAMES) * self.hop if end < n else len(sig)
+                pw, cw, states = self._infer(
+                    sig[left * self.hop : right], lo, hi, history=history, save_state=end < n
+                )
+                pitch[start:end] = pw[start - left : end - left]
+                conf[start:end] = cw[start - left : end - left]
+                if states is not None:
+                    # Keep only committed states aligned with the next window's left context.
+                    history = states[:, max(0, end - self.stream_left) - left : end - left].copy()
         else:
             if self.causal:
                 left_pad = self.stream_left
@@ -359,7 +376,7 @@ class HSPEStream:
             self.fmin, self.fmax = predictor.model_fmin, predictor.model_fmax
         self.hop = predictor.hop
         self.sr = predictor.sample_rate
-        offline_pad = 100 if predictor.local_offline_rms else OFFLINE_LEFT_FRAMES
+        offline_pad = LOCAL_OFFLINE_PAD_FRAMES if predictor.local_offline_rms else OFFLINE_LEFT_FRAMES
         self.left_frames = predictor.stream_left if predictor.causal else offline_pad
         self.lookahead_frames = REALTIME_RIGHT_FRAMES if predictor.causal else offline_pad
 

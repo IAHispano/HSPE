@@ -38,3 +38,8 @@
 !/manuscript/figures/fig2_ablation_and_lag.pdf
 !/manuscript/figures/fig3_pareto_and_conditions.pdf
 !/manuscript/figures/fig4_mir1k_and_roughness.pdf
+!/v2.1.0/
+/v2.1.0/*
+!/v2.1.0/*.md
+!/v2.1.0/*.json
+!/v2.1.0/SHA256SUMS

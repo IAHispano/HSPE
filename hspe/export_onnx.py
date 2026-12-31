@@ -937,6 +937,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--weights", type=Path, required=True, help="Path to weights.pt")
     parser.add_argument("--out", type=Path, default=None, help="Output .onnx path")
+    parser.add_argument("--windowed-offline", action="store_true",
+                        help="Embed the rolling Offline inference policy in the ONNX graph")
     args = parser.parse_args()
 
     ckpt = torch.load(args.weights, map_location="cpu", weights_only=True)
@@ -946,6 +948,12 @@ def main():
 
     out_onnx = args.out or args.weights.with_name("model.onnx")
     report = export_model_to_onnx(model, out_onnx, verify=True)
+    if args.windowed_offline or ckpt.get("windowed_offline", False):
+        from .windowed_onnx import window_offline
+
+        wrapped = window_offline(onnx.load(out_onnx))
+        onnx.save(wrapped, out_onnx)
+        report.update(windowed_offline=True, onnx_bytes=out_onnx.stat().st_size)
     out_onnx.with_name("export.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

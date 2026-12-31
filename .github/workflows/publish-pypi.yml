@@ -35,6 +35,9 @@ jobs:
           .verify_venv/bin/python -c 'import sys, hspe; from hspe import HSPE; assert "torch" not in sys.modules; print("Verified hspe", hspe.__version__)'
           .verify_venv/bin/hspe --help
 
+      - name: Check published ONNX hashes and long-recording behavior with the wheel
+        run: .verify_venv/bin/python tests/test_trained.py -v
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:

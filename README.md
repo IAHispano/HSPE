@@ -6,22 +6,29 @@
 [![License: MIT](https://img.shields.io/badge/Code%20License-MIT-0E8A7D)](https://github.com/IAHispano/HSPE/blob/main/LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://github.com/IAHispano/HSPE)
 
-**HSPE** is a standalone, open-source neural fundamental frequency (F0) and voicing-confidence estimator running natively at **100 Hz (`hop = 160` @ `16 kHz` = `10 ms`)** across six full octaves (**`32.7–2134 Hz`**, C1–C7+). Both the offline model (**HSPE**, `6.58 MB` ONNX, `62.0× RT`, `0.96 ms` chirp lag) and the strictly causal streaming model (**HSPE-Fast**, `0.96 MB` ONNX, `277.2× RT`, `40 ms` lookahead) export as self-contained float32 ONNX graphs requiring only `numpy` and `onnxruntime` for inference. Pretrained weights live on [Hugging Face (`IAHispano/HSPE`)](https://huggingface.co/IAHispano/HSPE).
+HSPE estimates pitch and voicing confidence every 10 ms in a single voice or instrument. Both models run on a CPU with ONNX Runtime. Use **HSPE** for files and **HSPE-Fast** for live audio with 40 ms of lookahead.
 
----
+## Long recordings in v2.1.0
 
-## What's New in HSPE V2 (`2.0.0`)
+A loud passage could suppress quiet speech elsewhere in a recording. The Offline ONNX file now applies the v2.0.1 rolling context and crossfade internally. It uses standard ONNX control flow (`Loop`), so check that your runtime supports this operator. The original PyTorch network still processes a single window.
+
+Fast was fine-tuned with clipped recurrent activations. File and streaming inference now retain the same committed state across chunk boundaries. In a check of 39,312 frames from 50 MIR-1K clips, streaming and file inference agreed on every voicing decision at threshold 0.5. This measures consistency. Both paths can still make the same pitch error.
+
+In the local 90-cell pitch-benchmark run, **Offline scored 0.8304** and **Fast scored 0.8156**. Offline matched the v2.0.1 hotfix. Fast fell by 0.18 percentage points, with a paired 95% interval spanning zero. In a separate minute-long test, Fast improved from 0.9252 to 0.9375 on quiet audio following a loud section.
+
+The [release notes and checksums](paper/v2.1.0/README.md) document the new evaluation. The original experiments below describe **v2.0.0**. Its speed and accuracy figures apply to that release.
+
+## Original v2.0.0 architecture
 
 - **Simpler, ablated architecture with gain-invariant confidence:** Rebuilt from a stripped single-STFT baseline (`A0`) one mechanism at a time. Deleted temporal FiLM, bilinear `Resize` upsampling (replaced by learned 4× 1D PixelShuffle), absolute dBFS inputs, and all six hand-crafted spectral voicing heuristics from V1, and lowered the runtime silence floor from `1e-3` to `1e-5`. Across a `-40 dB` sweep on continuous harmonic signals above the `1e-7` numerical floor, exported ONNX predictions drift by `< 0.011 c / < 0.0001` conf offline (`< 0.015 c / < 0.0009` fast) instead of collapsing by `0.50–0.82` as in V1, closing V1's `3.50 pp` quiet-clip drop on `OSFGlottis` (`0.9516` identity vs `0.9516` level) and lifting Clean F1 to `0.9506` offline / `0.9502` fast (both above SwiftF0's `0.9486`).
 - **Sub-millisecond all-band chirp alignment (`0.96 ms`) at zero inference cost:** Training offline HSPE from scratch with exact frame-center-preserving time-reversal KL regularization on clean audio ($\lambda_{\mathrm{sym}} = 0.50$) cuts maximum anechoic chirp lag more than `2×` below V1.1 (`2.00 ms` across 2 bands → **`0.96 ms`** across **all 3 bands**: `0.60 ms` bass `33–109 Hz`, `0.96 ms` mid `109–361 Hz`, `0.51 ms` high `361–1200 Hz`) while preserving reverberation accuracy (`room = 0.8671`, `scene+room+mic = 0.6984`).
 - **Faster, more accurate stateful causal `HSPE-Fast`:** Extending causal peak-RMS memory to `1.28 s` (`stream_left_frames = 151`) and distilling from a frozen high-capacity V2 offline teacher raises `HSPE-Fast` by **`+0.61 pp`** (`[+0.25, +1.06]`) on `pitch-benchmark` (`0.8116 → 0.8177`), lifts zero-shot `MIR-1K` by **`+1.54 pp`** (`0.8775 → 0.8929`, `+2.45 pp` at `0 dB`), shrinks size to `0.96 MB`, and raises single-core CPU speed to **`277.2× RT`** with `0 / 39,312` streaming-versus-batch disagreements (`max_confidence_gap = 1.43×10⁻⁶`).
-- **Versioned weights & backwards compatibility:** Upgrade with `pip install -U hspe`. Built-in aliases download from [`v2.0.0/` on Hugging Face](https://huggingface.co/IAHispano/HSPE/tree/main/v2.0.0); prior `v1.1.0/` and root `v1.0.0` weights remain untouched so older clients keep working.
 
 See [paper/v2.0.0/README.md](paper/v2.0.0/README.md) (release notes and verified SHA-256 checksums) and the [Technical Paper](paper/manuscript/hspe_paper.pdf) for full ablations, negative results, and per-corpus tables.
 
 ---
 
-## Benchmark Results (`pitch-benchmark` v2.1)
+## v2.0.0 benchmark results (`pitch-benchmark` v2.1)
 
 Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `AVID`, `Bach10Synth`, `FDA`, `KEELE`, `OSFGlottis`, `SVD`, `SpeechSynth`, `URMP`, `Vocadito`) and the full **`2³` acoustic degradation matrix** (`scene`, `room`, `mic` and all interactions; 90 matched cells per tracker, 0 failures, 20,000 paired bootstrap draws, idle single-core AMD Ryzen 5 5600 CPU throughput):
 
@@ -48,7 +55,7 @@ Evaluated locally across all **10 `pitch-benchmark` v2.1 corpora** (`APLAWD`, `A
 
 ---
 
-## Controlled Ablations & Zero-Shot Singing Transfer (MIR-1K)
+## v2.0.0 Controlled Ablations & Zero-Shot Singing Transfer (MIR-1K)
 
 Starting from a minimal single-STFT baseline (`A0`, weight-tied symmetric BiGRU, minimal gain-invariant confidence head) on identical singer-disjoint splits and seed `137`:
 
@@ -81,7 +88,7 @@ Evaluated zero-shot across all **1,000 MIR-1K clips** (19 unseen singers, frozen
 
 ---
 
-## Architecture Overview
+## v2.0.0 Architecture Overview
 
 ![HSPE V2 Architecture](https://raw.githubusercontent.com/IAHispano/HSPE/main/paper/figures/fig1_architecture.png)
 
@@ -110,7 +117,7 @@ pip install "hspe[train]"
 ```python
 from hspe import HSPE
 
-# Automatically downloads & caches v2.0.0/hspe_offline.onnx from Hugging Face (IAHispano/HSPE)
+# Automatically downloads & caches v2.1.0/hspe_offline.onnx from Hugging Face (IAHispano/HSPE)
 detector = HSPE.from_pretrained("offline", device="cpu")  # or HSPE("path/to/model.onnx")
 
 res = detector.detect(audio, sample_rate=16000, fmin=50.0, fmax=2000.0)
@@ -151,13 +158,15 @@ hspe input.wav --model fast --out pitch.csv   # Causal streaming HSPE-Fast V2
 ## Training, Verification & Reproduction
 
 ```bash
-# 1. Run full test suite (including trained V2 Fast long-stream parity)
-HSPE_TEST_FAST=paper/v2.0.0/hspe_fast.onnx PYTHONPATH=. .venv/bin/python -m pytest tests -v
+# 1. Download the four release files into paper/v2.1.0 and run both long-recording tests
+hf download IAHispano/HSPE --include "v2.1.0/*.onnx" "v2.1.0/*.pt" --local-dir paper
+HSPE_TEST_OFFLINE=paper/v2.1.0/hspe_offline.onnx \
+HSPE_TEST_FAST=paper/v2.1.0/hspe_fast.onnx python -m pytest tests -v
 
-# 2. Verify SHA-256 digests of v2.0.0 release artifacts
-(cd paper/v2.0.0 && sha256sum -c SHA256SUMS)
+# 2. Verify SHA-256 digests of v2.1.0 release artifacts
+(cd paper/v2.1.0 && sha256sum -c SHA256SUMS)
 
-# 3. Train HSPE (V2 Offline, 65 epochs, clean-audio time-reversal KL)
+# 3. Reproduce the original v2.0.0 experiments below. Train HSPE (V2 Offline, 65 epochs, clean-audio time-reversal KL)
 PYTHONPATH=. .venv/bin/python -m hspe.train \
     --preset v2_clean_flagship --out runs/v2_clean_flagship --seed 137 \
     --split-file paper/release/splits_singer_disjoint.json --eval-seed 42 \

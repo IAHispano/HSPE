@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
-import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +39,26 @@ class ReleaseInterfaceTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_standalone_offline_graph_matches_rolling_inference(self):
+        import onnx
+        from hspe.windowed_onnx import window_offline
+
+        path = self.root / "rolling.onnx"
+        onnx.save(window_offline(onnx.load(self.offline_onnx)), path)
+        single = HSPE(self.offline_onnx, threads=1)
+        rolling = HSPE(path, threads=1)
+        self.assertTrue(rolling.windowed_offline)
+        rng = np.random.default_rng(128)
+        for frames in (0, 1, 250, 251, 475, 476, 701):
+            audio = rng.normal(0, .05, frames * 160 + 71).astype("float32")
+            ref = single.detect(audio, fmin=65., fmax=1100.)
+            with patch.object(rolling, "_infer", wraps=rolling._infer) as infer:
+                result = rolling.detect(audio, fmin=65., fmax=1100.)
+                self.assertEqual(infer.call_count, 1)
+            np.testing.assert_array_equal(result.timestamps, ref.timestamps)
+            np.testing.assert_allclose(result.confidence, ref.confidence, atol=1e-5)
+            np.testing.assert_allclose(result.pitch_hz, ref.pitch_hz, rtol=1e-5)
 
     def test_cli_outputs(self):
         t = np.arange(8000, dtype=np.float32) / 16000.0
@@ -113,48 +133,6 @@ class ReleaseInterfaceTests(unittest.TestCase):
         stream.push(np.zeros(50, np.float32))
         self.assertEqual(len(stream.flush().timestamps), 1)
 
-    @unittest.skipUnless(os.getenv("HSPE_TEST_FAST"), "Set HSPE_TEST_FAST to a trained Fast ONNX export")
-    def test_trained_fast_long_stream(self):
-        detector = HSPE(os.environ["HSPE_TEST_FAST"], threads=1)
-        # Exercise a 60-second continuous voiced signal with +12 dB and -12 dB loudness steps
-        # to guarantee zero long-sequence GRU saturation collapse in both detect() and stream().
-        rate = 16000
-        t = np.arange(rate * 60 + 71, dtype=np.float64) / rate
-        phase = np.cumsum(2 * np.pi * (220 + 70 * np.sin(t * 3)) / rate)
-        x = (0.06 * np.sin(phase) + 0.03 * np.sin(2 * phase) + 0.015 * np.sin(3 * phase)).astype("float32")
-        x[rate * 15 : rate * 45] *= 4.0  # +12 dB louder middle section, then -12 dB drop at 45s
-        batch = detector.detect(x)
-        for lo, hi in ((50, 1400), (1600, 4400), (4600, 5900)):
-            self.assertGreater(float((batch.confidence[lo:hi] >= 0.5).mean()), 0.90)
-        stream = detector.stream()
-        parts = [stream.push(x[i:i+1379]) for i in range(0, len(x), 1379)]
-        parts.append(stream.flush())
-        s_conf = np.concatenate([p.confidence for p in parts])
-        s_pitch = np.concatenate([p.pitch_hz for p in parts])
-        self.assertEqual(len(s_conf), len(batch.confidence))
-        for lo, hi in ((50, 1400), (1600, 4400), (4600, 5900)):
-            self.assertGreater(float((s_conf[lo:hi] >= 0.5).mean()), 0.90)
-        f_gt = 220 + 70 * np.sin((np.arange(len(s_pitch)) * 0.01) * 3)
-        cents_late = np.abs(1200.0 * np.log2(np.maximum(s_pitch[4600:5900], 1.0) / f_gt[4600:5900]))
-        self.assertLess(float(np.median(cents_late)), 15.0)
-        if detector.bounded_horizon:
-            self.assertTrue(detector.stateful)
-            # Bounded-horizon exports must match single-pass batch inference in streaming mode.
-            disagree = float(((s_conf >= 0.5) != (batch.confidence >= 0.5)).mean())
-            self.assertLess(disagree, 0.005)
-
-    @unittest.skipUnless(os.getenv("HSPE_TEST_OFFLINE"), "Set HSPE_TEST_OFFLINE to a trained Offline ONNX export")
-    def test_trained_offline_long_loudness_step(self):
-        detector = HSPE(os.environ["HSPE_TEST_OFFLINE"], threads=1)
-        rate = 16000
-        t = np.arange(rate * 60, dtype=np.float64) / rate
-        phase = np.cumsum(2 * np.pi * (220 + 50 * np.sin(t * 2.5)) / rate)
-        x = (0.04 * np.sin(phase) + 0.02 * np.sin(2 * phase) + 0.012 * np.sin(3 * phase)).astype("float32")
-        x[rate * 15 : rate * 45] *= 6.0  # +15.6 dB middle section, then quiet ending
-        res = detector.detect(x)
-        for lo, hi in ((50, 1400), (1600, 4400), (4600, 5900)):
-            self.assertGreater(float((res.confidence[lo:hi] >= 0.5).mean()), 0.90)
-
     def test_fixed_split_loader_and_leak_detection(self):
         split_file = Path("runs/finals/split.json")
         if split_file.is_file() and Path("dataset/train/PTDB/audio").is_dir():
@@ -216,7 +194,7 @@ class ReleaseInterfaceTests(unittest.TestCase):
         self.assertTrue(det_fast.bounded_horizon)
         self.assertTrue(det_fast.stateful)
 
-        # Verify short audio (< 100 frames) works with local 201-frame replicate padding
+        # Verify short audio (< 100 frames) works with replicate padding for the 801-frame local maximum
         short_sig = (0.2 * np.sin(2 * np.pi * 220.0 * np.arange(1600) / 16000.0)).astype(np.float32)
         r_short = det_off.detect(short_sig, 16000)
         self.assertEqual(len(r_short.pitch_hz), 10)
@@ -226,6 +204,12 @@ class ReleaseInterfaceTests(unittest.TestCase):
         rng = np.random.default_rng(11)
         sig5 = (0.2 * rng.standard_normal(16000 * 5 + 37)).astype(np.float32)
         b5 = det_fast.detect(sig5, 16000)
+        with patch("hspe.predictor.BOUNDED_WINDOW_FRAMES", 166):
+            chunked = det_fast.detect(sig5)
+        np.testing.assert_array_equal(chunked.timestamps, b5.timestamps)
+        np.testing.assert_allclose(chunked.pitch_hz, b5.pitch_hz, rtol=1e-4, atol=1e-3)
+        np.testing.assert_allclose(chunked.confidence, b5.confidence, atol=1e-4)
+        self.assertEqual(det_off.stream().lookahead_frames, 400)
         st = det_fast.stream()
         parts = [st.push(sig5[i : i + 917], 16000) for i in range(0, len(sig5), 917)]
         parts.append(st.flush())

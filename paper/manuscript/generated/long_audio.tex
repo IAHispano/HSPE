@@ -1,0 +1,17 @@
+\begin{table}[ht]
+\centering
+\caption{Pitch F1 within 50 cents on repeated audio. Each column averages ten corpora. The final column gives the change from the first to the last identical quiet section, in percentage points.}
+\begin{tabular}{llrrrr}
+\toprule
+Model & Inference & Quiet & Loud & Quiet again & Change (pp) \\
+\midrule
+Offline & v2.0.0 single pass & 0.5700 & 0.9506 & 0.5403 & $-2.97$ \\
+ & v2.0.1 Python & 0.9297 & 0.9486 & 0.9323 & $+0.26$ \\
+ & v2.1.0 ONNX & 0.9297 & 0.9486 & 0.9323 & $+0.26$ \\
+\midrule
+Fast & v2.0.0 single pass & 0.9062 & 0.8158 & 0.7580 & $-14.82$ \\
+ & v2.0.1 Python & 0.9332 & 0.9319 & 0.9252 & $-0.80$ \\
+ & v2.1.0 ONNX & 0.9408 & 0.9406 & 0.9375 & $-0.33$ \\
+\bottomrule
+\end{tabular}
+\end{table}

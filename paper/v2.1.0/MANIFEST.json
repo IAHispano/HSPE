@@ -1,0 +1,18 @@
+{
+  "hspe_offline.pt": {
+    "bytes": 4508177,
+    "sha256": "9ae84c885b44646df1d92738aa57452446c33ca3a4b5e918f56b467be60e7115"
+  },
+  "hspe_offline.onnx": {
+    "bytes": 6575465,
+    "sha256": "73831bdde2f94ab31297d86fa36d8a76e4b8deb08d14509f46900338cf7695fd"
+  },
+  "hspe_fast.pt": {
+    "bytes": 535727,
+    "sha256": "4475c0baa9a923c32915f15c9022361028efd58c9b90bde018377486ef2763a0"
+  },
+  "hspe_fast.onnx": {
+    "bytes": 961412,
+    "sha256": "fcb28b09dc165072ca3610918f9cdc93bca7c72a6460aec3a5b652acd21fec35"
+  }
+}

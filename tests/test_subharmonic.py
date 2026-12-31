@@ -52,9 +52,9 @@ class RoughnessTests(unittest.TestCase):
     def test_pretrained_versions(self, download):
         for name in ("fast", "realtime", "hspe_fast.onnx"):
             resolve_model_path(name)
-            self.assertEqual(download.call_args.kwargs["filename"], "v2.0.0/hspe_fast.onnx")
+            self.assertEqual(download.call_args.kwargs["filename"], "v2.1.0/hspe_fast.onnx")
         resolve_model_path("offline")
-        self.assertEqual(download.call_args.kwargs["filename"], "v2.0.0/hspe_offline.onnx")
+        self.assertEqual(download.call_args.kwargs["filename"], "v2.1.0/hspe_offline.onnx")
         resolve_model_path("offline", repo_id="custom/models")
         self.assertEqual(download.call_args.kwargs["filename"], "hspe_offline.onnx")
 
