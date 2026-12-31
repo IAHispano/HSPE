@@ -1,7 +1,7 @@
 {
   "is_draft": false,
-  "v2_off_dir": "/home/pascal/.t3/scratch/2026-12-25-i-want-to-develop-a-32a93445/runs/v2_research/v2_clean_flagship_65ep",
-  "v2_fast_dir": "/home/pascal/.t3/scratch/2026-12-25-i-want-to-develop-a-32a93445/runs/v2_research/hspe_v2_fast_100ep",
+  "v2_off_dir": "/v2_clean_flagship_65ep",
+  "v2_fast_dir": "//v2_research/hspe_v2_fast_100ep",
   "v2_off_meta": {
     "params": 1115227,
     "onnx_bytes": 6579774,

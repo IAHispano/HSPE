@@ -205,10 +205,10 @@ PYTHONPATH=. .venv/bin/python -m hspe.export_onnx \
 - **Pretrained weights (`hspe_offline.{onnx,pt}`, `hspe_fast.{onnx,pt}`):** Released for research and non-commercial evaluation on [Hugging Face](https://huggingface.co/IAHispano/HSPE); see [paper/MODEL_CARD.md](https://github.com/IAHispano/HSPE/blob/main/paper/MODEL_CARD.md) for dataset provenance and licensing notes.
 
 ```bibtex
-@misc{aznar2026hspe,
+@misc{aznar2027hspe,
   author       = {Pascal Aznar},
   title        = {{HSPE}: Harmonic--Spectral Pitch Estimation for Degraded Audio and Streaming},
   howpublished = {\url{https://github.com/IAHispano/HSPE}},
-  year         = {2026}
+  year         = {2027}
 }
 ```

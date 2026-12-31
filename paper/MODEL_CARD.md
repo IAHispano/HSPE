@@ -141,10 +141,10 @@ Zero-shot **HSPE** beats SwiftF0 by **`+7.90 pp`** macro (**`+14.98 pp`** at `0 
 - **Pretrained weights (`hspe_offline.{onnx,pt}`, `hspe_fast.{onnx,pt}`):** Released for research and non-commercial evaluation; training aggregates heterogeneous public corpora (including GTSinger, which carries non-commercial / share-alike terms). Commercial deployment requires independent dataset-license review or retraining on commercially cleared corpora.
 
 ```bibtex
-@misc{aznar2026hspe,
+@misc{aznar2027hspe,
   author       = {Pascal Aznar},
   title        = {{HSPE}: Fast, Noise-Robust Harmonic--Spectral Pitch Estimation},
   howpublished = {\url{https://github.com/IAHispano/HSPE}},
-  year         = {2026}
+  year         = {2027}
 }
 ```
