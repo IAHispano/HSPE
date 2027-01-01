@@ -87,8 +87,9 @@
 \vspace{-4pt}
 \begin{abstract}
 \noindent\small
-Modern neural pitch estimators already cluster near $0.943$--$0.951$ Pitch F1 on clean, well-leveled studio audio, yet diverge sharply under room reverberation, compound background noise, musical accompaniment, and strict causal latency. At the same time, neural pitch architectures often accumulate specialized front-end and voicing modules without controlled ablations showing which components justify their compute, while recurrent context that suppresses reverberation tails introduces millisecond-scale lag on anechoic pitch glides. We present the current V2 release of \textbf{HSPE} (Harmonic--Spectral Pitch Estimation), developed by stripping the earlier V1 design down to a minimal single-STFT baseline and adding back each mechanism one step at a time on audited singer-disjoint splits. Integer-bin harmonic--valley slicing improves Pitch F1 by \ablHarmDelta\,pp while making inference $23\%$ faster and $16\%$ smaller, because it folds high-frequency harmonic energy onto pitch bins below $2.13$\,kHz. Deleting temporal FiLM, bilinear resizing, absolute dBFS level cues, and hand-crafted spectral voicing features from V1 costs zero accuracy. That simplification also removes V1's gain collapse across a $40$\,dB sweep ($<0.015$\,c pitch drift and $<0.0009$ confidence drift above the $10^{-7}$ floor). Inside the pitch backbone itself, unconstrained bidirectional recurrence drives \ablAsymDelta\,pp of overall gain (concentrated in reverberant rooms), and a training-only time-reversal consistency loss on clean audio cuts anechoic chirp lag down to \vtwoOffLag\,ms across all three probe bands at zero inference cost. Across 12 trackers on \texttt{pitch-benchmark} v2.1 (90 cells, 20,000 paired bootstrap draws), HSPE (V2, \vtwoOffMB\,MB ONNX) reaches \vtwoOffFOne{} Pitch F1 (\vtwoOffClean{} clean, \vtwoOffRoom{} room, \vtwoOffLag\,ms lag) at \vtwoOffSpeed$\times$\,RT on one CPU core, and scores \vtwoOffMir{} zero-shot on 1,000 MIR-1K singing clips. A paired stateful causal model, HSPE-Fast (V2, \vtwoFastMB\,MB, $40$\,ms lookahead), achieves \vtwoFastFOne{} Pitch F1 (\vtwoFastVsVoneDelta\,pp over V1.1 Fast) at \vtwoFastSpeed$\times$\,RT with zero streaming-versus-batch voicing disagreements across \vtwoFastStreamFrames{} frames.
- The long-input failure and the revised v2.1 systems are evaluated separately in Appendix~\ref{sec:longinput}.
+Pitch estimators that perform similarly on clean audio can respond differently to reverberation, background sound and changes in recording level. We present HSPE, a monophonic pitch estimator that predicts fundamental frequency and voicing confidence every 10\,ms. Starting from a single-STFT baseline, we isolate the contributions of harmonic sampling, phase information and temporal context. Integer-bin harmonic sampling improves pitch F1 by \ablHarmDelta\,percentage points. A time-reversal consistency loss reduces the maximum anechoic chirp lag of the offline model to \vtwoOffLag\,ms across three frequency bands. These architecture experiments use v2.0.0.
+
+A subsequent long-input test exposed a failure that uniform gain changes missed. A loud passage could suppress detection of quieter speech elsewhere in the recording. Version 2.1 bounds the offline analysis context and uses clipped recurrent preactivations in the streaming model. On a local 90-cell evaluation with \texttt{pitch-benchmark} v2.1, the revised models score 0.8304 and 0.8156 pitch F1, respectively. The streaming model uses 40\,ms of lookahead and agrees with file inference on all 39,312 voicing decisions in a 50-clip test. A separate comparison with RMVPE and SwiftF0 shows that noisy speech remains sensitive to how recordings are segmented.
 \end{abstract}
 \vspace{-4pt}
 \noindent\rule{\textwidth}{0.5pt}
@@ -440,4 +441,35 @@ On the full 90-cell benchmark, Offline matched v2.0.1 at 0.8304 pitch F1. Fast s
 
 Streaming Fast on every twentieth MIR-1K clip in filename order yielded zero voicing disagreements with file inference across 39,312 frames. No pitch difference exceeded 50 cents. On one Ryzen 5 5600 core, median file throughput across five runs rose from $154\times$ to $268\times$ real time for Fast and from $49.6\times$ to $51.4\times$ for Offline relative to the hotfix. A remaining limitation is sustained tones. On 25 four-second sinusoids spaced two semitones apart from MIDI 36 to 84, Fast voiced and correctly tracked 74.5\% of frames within 50 cents. With four harmonics weighted by reciprocal harmonic index, the corresponding rate was 97.0\%, below the hotfix's 99.8\%.
 
+\clearpage
+\section{How recording length affects pitch estimates}
+
+A repeated excerpt isolates the effect of a level change, but adjacent passages in a recording often differ in pitch, timbre and background sound. We therefore compared independent and continuous inference on the same material. This small diagnostic uses the application predictors at their default thresholds. Its scores are separate from the benchmark ranking.
+
+\paragraph{Paired inputs.}
+From each of Vocadito (singing) and KEELE (speech), we took the first ten test clips in numeric order with at least 375 reference frames. We kept the first six seconds of each clip. Each predictor received either ten separate inputs or one 60-second concatenation per corpus. We repeated this comparison using the benchmark's combined scene, room and microphone panel. In a fifth condition we attenuated the first and last 18 seconds of each clean concatenation by 15\,dB.
+
+\paragraph{Scoring.}
+We used 16\,kHz mono audio and the application wrappers for all four models. The confidence thresholds were 0.5 for HSPE, HSPE-Fast and SwiftF0 and 0.03 for RMVPE, with its optional high-register correction disabled. We matched each 16\,ms reference frame to the nearest 10\,ms output and excluded seven reference frames at each end of every excerpt in all conditions. We pooled counts across both corpora using the benchmark's trusted-label rules, a 50--1100\,Hz range and a strict 50-cent tolerance. The paired inputs share source clips and labels.
+
+\begin{table}[ht]
+\centering
+\caption{Pitch F1 on matched excerpts. Level denotes the clean concatenation with quieter outer sections. Noise includes scene, room and microphone effects. Bold identifies the highest observed value in each column.}
+\begin{tabular}{lrrrrr}
+\toprule
+Tracker & Clean 6 s & Clean 60 s & Level 60 s & Noise 6 s & Noise 60 s \\
+\midrule
+HSPE & 0.9405 & 0.9417 & 0.9356 & \textbf{0.7473} & \textbf{0.7238} \\
+HSPE-Fast & 0.9447 & 0.9446 & 0.9439 & 0.6945 & 0.7003 \\
+RMVPE & 0.9006 & 0.9013 & 0.9026 & 0.6147 & 0.6116 \\
+SwiftF0 & \textbf{0.9478} & \textbf{0.9478} & \textbf{0.9472} & 0.6651 & 0.6650 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Where context mattered.}
+SwiftF0 achieved the highest clean scores at both lengths. Offline HSPE achieved the highest pooled scores under combined degradation, yet its response to longer inputs differed by corpus. On noisy singing, its F1 rose from 0.7479 to 0.7548. On noisy speech, it fell from 0.7465 to 0.6782. HSPE-Fast scored 0.7331 and 0.7349 on those same speech inputs. The change in Offline performance motivates separate tests of context at clip boundaries and sensitivity to background level.
+
+\paragraph{Scope.}
+The two concatenations introduce abrupt transitions between sources. They cannot establish performance on uninterrupted sessions or isolate the cause of the speech regression. The sample is too small to infer a general ranking. The accompanying \href{https://github.com/IAHispano/HSPE/blob/main/paper/v2.1.0/length_comparison.json}{evaluation record} lists clip identifiers, predictor revisions, weight hashes and per-excerpt results.
 \end{document}
